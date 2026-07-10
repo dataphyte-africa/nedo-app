@@ -1,0 +1,82 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/network/dio_client.dart';
+import '../../../core/storage/shared_prefs_service.dart';
+import '../data/auth_repository.dart';
+import '../models/app_user.dart';
+
+final dioClientProvider = Provider((ref) => DioClient());
+final authRepositoryProvider = Provider(
+  (ref) => AuthRepository(ref.watch(dioClientProvider)),
+);
+
+class AuthState {
+  const AuthState({this.user, this.loading = false});
+  final AppUser? user;
+  final bool loading;
+  bool get isLoggedIn => user != null;
+
+  AuthState copyWith({AppUser? user, bool? loading, bool clearUser = false}) {
+    return AuthState(
+      user: clearUser ? null : user ?? this.user,
+      loading: loading ?? this.loading,
+    );
+  }
+}
+
+class AuthController extends StateNotifier<AuthState> {
+  AuthController(this._repository)
+    : super(AuthState(user: SharedPrefsService.user));
+
+  final AuthRepository _repository;
+
+  Future<void> login(String email, String password) async {
+    state = state.copyWith(loading: true);
+    try {
+      final result = await _repository.login(email, password);
+      await SharedPrefsService.saveSession(result.token, result.user);
+      state = AuthState(user: result.user);
+    } catch (_) {
+      state = state.copyWith(loading: false);
+      rethrow;
+    }
+  }
+
+  Future<void> register(Map<String, dynamic> payload) async {
+    state = state.copyWith(loading: true);
+    try {
+      final result = await _repository.register(payload);
+      await SharedPrefsService.saveSession(result.token, result.user);
+      state = AuthState(user: result.user);
+    } catch (_) {
+      state = state.copyWith(loading: false);
+      rethrow;
+    }
+  }
+
+  Future<AppUser> refreshProfile() async {
+    final user = await _repository.profile();
+    final token = SharedPrefsService.token;
+    if (token != null) {
+      await SharedPrefsService.saveSession(token, user);
+    }
+    state = state.copyWith(user: user);
+    return user;
+  }
+
+  Future<void> logout() async {
+    try {
+      await _repository.logout();
+    } catch (_) {
+      // Local logout should still work if the token is expired or network fails.
+    }
+    await SharedPrefsService.clearSession();
+    state = state.copyWith(clearUser: true);
+  }
+}
+
+final authControllerProvider = StateNotifierProvider<AuthController, AuthState>(
+  (ref) {
+    return AuthController(ref.watch(authRepositoryProvider));
+  },
+);

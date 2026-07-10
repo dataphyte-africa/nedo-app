@@ -1,0 +1,176 @@
+import 'package:flutter/material.dart';
+
+import '../../../app/theme.dart';
+import '../../../core/utils/number_format.dart';
+import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/empty_state.dart';
+import '../../../core/widgets/section_header.dart';
+import '../models/result_submission.dart';
+
+class ElectionReportDetailScreen extends StatelessWidget {
+  const ElectionReportDetailScreen({super.key, required this.submission});
+
+  final ResultSubmission? submission;
+
+  @override
+  Widget build(BuildContext context) {
+    final item = submission;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Result Details')),
+      body: item == null
+          ? const Center(
+              child: EmptyState(
+                icon: Icons.how_to_vote_rounded,
+                title: 'Result details unavailable',
+              ),
+            )
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+              children: [
+                AppCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _titleCase(
+                          item.electionName.isEmpty
+                              ? 'Election result'
+                              : item.electionName,
+                        ),
+                        style: const TextStyle(
+                          color: AppColors.text,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 18,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      _DetailRow(label: 'Submission ID', value: '${item.id}'),
+                      _DetailRow(
+                        label: 'Submitted',
+                        value: item.createdAt == null
+                            ? '-'
+                            : _formatDate(item.createdAt!),
+                      ),
+                      _DetailRow(
+                        label: 'Source',
+                        value: _sourceLabel(item.resultSource),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const SectionHeader('Vote totals'),
+                const SizedBox(height: 10),
+                AppCard(
+                  child: Column(
+                    children: [
+                      _DetailRow(
+                        label: 'Registered voters',
+                        value: formatCount(item.registeredVoters),
+                      ),
+                      _DetailRow(
+                        label: 'Accredited voters',
+                        value: formatCount(item.accreditedVoters),
+                      ),
+                      _DetailRow(
+                        label: 'Valid votes',
+                        value: formatCount(item.validVotes),
+                      ),
+                      _DetailRow(
+                        label: 'Rejected votes',
+                        value: formatCount(item.rejectedVotes),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const SectionHeader('Party votes'),
+                const SizedBox(height: 10),
+                AppCard(
+                  child: item.partyVotes.isEmpty
+                      ? const Text(
+                          'No party votes available.',
+                          style: TextStyle(
+                            color: AppColors.muted,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        )
+                      : Column(
+                          children: [
+                            for (final partyVote in item.partyVotes)
+                              _DetailRow(
+                                label: _titleCase(partyVote.party),
+                                value: formatCount(partyVote.votes),
+                              ),
+                          ],
+                        ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
+class _DetailRow extends StatelessWidget {
+  const _DetailRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: AppColors.muted,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            flex: 2,
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: const TextStyle(
+                color: AppColors.text,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+String _formatDate(DateTime value) {
+  final hour = value.hour % 12 == 0 ? 12 : value.hour % 12;
+  final minute = value.minute.toString().padLeft(2, '0');
+  final period = value.hour >= 12 ? 'PM' : 'AM';
+  return '${value.day}/${value.month}/${value.year} $hour:$minute $period';
+}
+
+String _sourceLabel(String value) {
+  final normalized = value.replaceAll('_', ' ').trim();
+  return normalized.isEmpty ? 'Result source' : _titleCase(normalized);
+}
+
+String _titleCase(String value) {
+  return value
+      .trim()
+      .split(RegExp(r'\s+|_+'))
+      .where((word) => word.isNotEmpty)
+      .map((word) {
+        if (word.length == 1) return word.toUpperCase();
+        return '${word[0].toUpperCase()}${word.substring(1)}';
+      })
+      .join(' ');
+}
