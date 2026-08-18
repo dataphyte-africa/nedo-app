@@ -1,3 +1,5 @@
+import '../../../core/utils/app_date_time.dart';
+
 class ResultSubmission {
   const ResultSubmission({
     required this.id,
@@ -10,6 +12,7 @@ class ResultSubmission {
     required this.rejectedVotes,
     required this.partyVotes,
     required this.createdAt,
+    required this.resultSheetUrls,
   });
 
   final int id;
@@ -22,6 +25,7 @@ class ResultSubmission {
   final int rejectedVotes;
   final List<ResultPartyVote> partyVotes;
   final DateTime? createdAt;
+  final List<String> resultSheetUrls;
 
   factory ResultSubmission.fromJson(Map<String, dynamic> json) {
     final election = json['election'];
@@ -39,7 +43,12 @@ class ResultSubmission {
       partyVotes: _partyVotes(
         json['party_votes'] ?? (json['payload'] as Map?)?['party_votes'],
       ),
-      createdAt: DateTime.tryParse(json['created_at']?.toString() ?? ''),
+      createdAt: parseApiDateTime(json['created_at']),
+      resultSheetUrls: _mediaUrls(
+        json['result_sheets'] ??
+            (json['payload'] as Map?)?['result_sheets'] ??
+            json['result_sheet'],
+      ),
     );
   }
 
@@ -67,6 +76,23 @@ class ResultSubmission {
         )
         .where((item) => item.party.isNotEmpty)
         .toList();
+  }
+
+  static List<String> _mediaUrls(Object? value) {
+    if (value is! List) return const [];
+    return value
+        .map((item) {
+          if (item is String) return item.trim();
+          if (item is Map) {
+            return (item['url'] ?? item['path'] ?? item['file_url'])
+                    ?.toString()
+                    .trim() ??
+                '';
+          }
+          return '';
+        })
+        .where((url) => url.isNotEmpty)
+        .toList(growable: false);
   }
 }
 

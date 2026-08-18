@@ -13,6 +13,8 @@ class AppElection {
   final DateTime? electionDate;
   final String status;
 
+  bool get isActive => status.trim().toLowerCase() == 'active';
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'name': name,

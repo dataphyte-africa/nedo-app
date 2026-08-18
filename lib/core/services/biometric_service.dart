@@ -13,7 +13,7 @@ class BiometricService {
   Future<bool> authenticate() async {
     if (!await canUseBiometrics) return false;
     return _auth.authenticate(
-      localizedReason: 'Unlock Election Contributor',
+      localizedReason: 'Unlock NEDO',
       options: const AuthenticationOptions(biometricOnly: false),
     );
   }

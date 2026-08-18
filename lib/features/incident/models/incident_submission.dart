@@ -1,3 +1,5 @@
+import '../../../core/utils/app_date_time.dart';
+
 class IncidentSubmission {
   const IncidentSubmission({
     required this.id,
@@ -8,6 +10,7 @@ class IncidentSubmission {
     required this.description,
     required this.incidenceTime,
     required this.createdAt,
+    required this.mediaUrls,
   });
 
   final int id;
@@ -18,6 +21,7 @@ class IncidentSubmission {
   final String description;
   final String incidenceTime;
   final DateTime? createdAt;
+  final List<String> mediaUrls;
 
   factory IncidentSubmission.fromJson(Map<String, dynamic> json) {
     final election = json['election'];
@@ -31,7 +35,27 @@ class IncidentSubmission {
       category: json['category']?.toString() ?? '',
       description: json['description']?.toString() ?? '',
       incidenceTime: json['incidence_time']?.toString() ?? '',
-      createdAt: DateTime.tryParse(json['created_at']?.toString() ?? ''),
+      createdAt: parseApiDateTime(json['created_at']),
+      mediaUrls: _mediaUrls(
+        json['incidence_media'] ?? json['incident_media'] ?? json['media'],
+      ),
     );
   }
+}
+
+List<String> _mediaUrls(Object? value) {
+  if (value is! List) return const [];
+  return value
+      .map((item) {
+        if (item is String) return item.trim();
+        if (item is Map) {
+          return (item['url'] ?? item['path'] ?? item['file_url'])
+                  ?.toString()
+                  .trim() ??
+              '';
+        }
+        return '';
+      })
+      .where((url) => url.isNotEmpty)
+      .toList(growable: false);
 }

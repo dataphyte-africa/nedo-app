@@ -5,6 +5,7 @@ import '../models/polling_unit.dart';
 import '../../features/election_report/models/app_election.dart';
 import '../../features/election_report/models/offline_submission.dart';
 import '../../features/election_report/models/party.dart';
+import '../../features/incident/models/incident_category.dart';
 
 class HiveService {
   static const draftsBoxName = 'drafts';
@@ -116,15 +117,18 @@ class HiveService {
     return DateTime.tryParse(value);
   }
 
-  static Future<void> saveParties(List<Party> parties) {
-    return electionDataCache.put('parties', {
+  static String _partiesKey(int electionId) => 'parties_election_$electionId';
+
+  static Future<void> saveParties(int electionId, List<Party> parties) {
+    return electionDataCache.put(_partiesKey(electionId), {
+      'election_id': electionId,
       'last_updated_at': DateTime.now().toIso8601String(),
       'items': parties.map((party) => party.toJson()).toList(),
     });
   }
 
-  static List<Party> parties() {
-    final cached = electionDataCache.get('parties');
+  static List<Party> parties(int electionId) {
+    final cached = electionDataCache.get(_partiesKey(electionId));
     final items = cached?['items'];
     if (items is! List) return const [];
     return items
@@ -134,10 +138,79 @@ class HiveService {
         .toList();
   }
 
-  static DateTime? partiesLastUpdatedAt() {
-    final cached = electionDataCache.get('parties');
+  static DateTime? partiesLastUpdatedAt(int electionId) {
+    final cached = electionDataCache.get(_partiesKey(electionId));
     final value = cached?['last_updated_at']?.toString();
     if (value == null) return null;
     return DateTime.tryParse(value);
+  }
+
+  static Future<void> saveIncidentCategories(
+    List<IncidentCategory> categories,
+  ) {
+    return electionDataCache.put('report_categories', {
+      'last_updated_at': DateTime.now().toIso8601String(),
+      'items': categories.map((category) => category.toJson()).toList(),
+    });
+  }
+
+  static List<IncidentCategory> incidentCategories() {
+    final cached = electionDataCache.get('report_categories');
+    final items = cached?['items'];
+    if (items is! List) return const [];
+    return deduplicateIncidentCategories(
+      items.whereType<Map>().map(
+        (item) => IncidentCategory.fromJson(Map<String, dynamic>.from(item)),
+      ),
+    );
+  }
+
+  static DateTime? incidentCategoriesLastUpdatedAt() {
+    final cached = electionDataCache.get('report_categories');
+    final value = cached?['last_updated_at']?.toString();
+    if (value == null) return null;
+    return DateTime.tryParse(value);
+  }
+
+  static String _userDataKey(String type, String userId) =>
+      '${type}_user_$userId';
+
+  static Future<void> saveUserList(
+    String type,
+    String userId,
+    List<Map<String, dynamic>> items,
+  ) {
+    return electionDataCache.put(_userDataKey(type, userId), {
+      'last_updated_at': DateTime.now().toIso8601String(),
+      'items': items,
+    });
+  }
+
+  static List<Map<String, dynamic>>? userList(String type, String userId) {
+    final cached = electionDataCache.get(_userDataKey(type, userId));
+    if (cached == null) return null;
+    final items = cached['items'];
+    if (items is! List) return null;
+    return items
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+  }
+
+  static Future<void> saveUserData(
+    String type,
+    String userId,
+    Map<String, dynamic> data,
+  ) {
+    return electionDataCache.put(_userDataKey(type, userId), {
+      'last_updated_at': DateTime.now().toIso8601String(),
+      'data': data,
+    });
+  }
+
+  static Map<String, dynamic>? userData(String type, String userId) {
+    final cached = electionDataCache.get(_userDataKey(type, userId));
+    final data = cached?['data'];
+    return data is Map ? Map<String, dynamic>.from(data) : null;
   }
 }

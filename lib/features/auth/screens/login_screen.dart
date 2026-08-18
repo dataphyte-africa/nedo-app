@@ -45,6 +45,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void _refresh() => setState(() {});
 
   Future<void> _submit() async {
+    FocusManager.instance.primaryFocus?.unfocus();
     if (!_canSubmit) {
       return;
     }
@@ -91,7 +92,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               ),
               const SizedBox(height: 24),
               Text(
-                'Election Contributor',
+                'NEDO',
                 style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                   fontWeight: FontWeight.w900,
                   color: AppColors.text,
@@ -120,16 +121,20 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                       required: true,
                       obscureText: true,
                     ),
-                    const SizedBox(height: 22),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: loading
+                            ? null
+                            : () => context.push('/password/forgot'),
+                        child: const Text('Forgot password?'),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
                     AppButton(
                       label: 'Login',
                       loading: loading,
                       onPressed: _canSubmit ? _submit : null,
-                    ),
-                    const SizedBox(height: 14),
-                    TextButton(
-                      onPressed: () => context.go('/register'),
-                      child: const Text('Create contributor account'),
                     ),
                   ],
                 ),

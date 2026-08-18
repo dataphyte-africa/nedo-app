@@ -153,12 +153,3 @@ const pollingUnits = [
   'PU 012 - Town Hall',
   'PU 047 - Market Square',
 ];
-
-const incidentCategories = [
-  'Violence',
-  'Vote buying',
-  'Ballot box snatching',
-  'BVAS malfunction',
-  'Intimidation',
-  'Logistics delay',
-];

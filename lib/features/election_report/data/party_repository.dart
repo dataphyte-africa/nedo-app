@@ -3,6 +3,7 @@ import 'package:dio/dio.dart';
 import '../../../core/network/api_exception.dart';
 import '../../../core/network/dio_client.dart';
 import '../../../core/storage/hive_service.dart';
+import '../models/app_election.dart';
 import '../models/party.dart';
 
 class PartyRepository {
@@ -10,17 +11,38 @@ class PartyRepository {
 
   final DioClient _client;
 
-  Future<List<Party>> parties() async {
+  Future<void> predownloadForActiveElections(
+    List<AppElection> elections,
+  ) async {
+    await Future.wait(
+      elections.where((election) => election.isActive).map((election) async {
+        try {
+          await parties(election.id);
+        } on ApiException {
+          // A failed election must not prevent the remaining party lists from
+          // being downloaded. The election-specific provider can retry later.
+        }
+      }),
+    );
+  }
+
+  Future<List<Party>> parties(int electionId) async {
     try {
-      final response = await _client.dio.get('/parties');
+      final response = await _client.dio.get('/elections/$electionId/parties');
       final parties = _parseParties(response.data);
-      await HiveService.saveParties(parties);
+      await HiveService.saveParties(electionId, parties);
       return parties;
     } on DioException catch (error) {
-      final cachedParties = HiveService.parties();
+      final cachedParties = HiveService.parties(electionId);
       if (cachedParties.isNotEmpty) return cachedParties;
       throw _partyException(error);
     }
+  }
+
+  Future<List<Party>> cachedOrFetch(int electionId) async {
+    final cachedParties = HiveService.parties(electionId);
+    if (cachedParties.isNotEmpty) return cachedParties;
+    return parties(electionId);
   }
 
   ApiException _partyException(DioException error) {

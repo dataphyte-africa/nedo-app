@@ -3,9 +3,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/theme.dart';
+import '../../../core/utils/app_date_time.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/empty_state.dart';
+import '../../../core/widgets/submission_status_badge.dart';
+import '../models/offline_submission.dart';
 import '../models/result_submission.dart';
 import '../providers/submission_provider.dart';
 
@@ -15,6 +18,10 @@ class ElectionReportListScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final submissionsAsync = ref.watch(resultSubmissionsProvider);
+    final localSubmissions = ref
+        .watch(submissionsProvider)
+        .where((item) => item.type == SubmissionType.electionReport)
+        .toList();
 
     return Scaffold(
       appBar: AppBar(title: const Text('Result')),
@@ -26,21 +33,97 @@ class ElectionReportListScreen extends ConsumerWidget {
       body: RefreshIndicator(
         onRefresh: () async => ref.refresh(resultSubmissionsProvider.future),
         child: submissionsAsync.when(
-          data: (submissions) => submissions.isEmpty
+          data: (submissions) => submissions.isEmpty && localSubmissions.isEmpty
               ? const _ResultEmptyState()
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
-                  itemBuilder: (context, index) {
-                    return _ResultSubmissionCard(submissions[index]);
-                  },
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
-                  itemCount: submissions.length,
+              : _ResultList(
+                  localSubmissions: localSubmissions,
+                  submissions: submissions,
                 ),
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => _ResultListError(
-            onRetry: () => ref.invalidate(resultSubmissionsProvider),
+          loading: () => localSubmissions.isEmpty
+              ? const Center(child: CircularProgressIndicator())
+              : _ResultList(
+                  localSubmissions: localSubmissions,
+                  submissions: const [],
+                ),
+          error: (error, _) => localSubmissions.isEmpty
+              ? _ResultListError(
+                  onRetry: () => ref.invalidate(resultSubmissionsProvider),
+                )
+              : _ResultList(
+                  localSubmissions: localSubmissions,
+                  submissions: const [],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ResultList extends StatelessWidget {
+  const _ResultList({
+    required this.localSubmissions,
+    required this.submissions,
+  });
+
+  final List<OfflineSubmission> localSubmissions;
+  final List<ResultSubmission> submissions;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
+      children: [
+        ...localSubmissions.map(
+          (item) => Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: _LocalResultCard(item),
           ),
         ),
+        ...submissions.map(
+          (item) => Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: _ResultSubmissionCard(item),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LocalResultCard extends StatelessWidget {
+  const _LocalResultCard(this.item);
+
+  final OfflineSubmission item;
+
+  @override
+  Widget build(BuildContext context) {
+    final election =
+        item.payload['_election_name']?.toString() ?? 'Election result';
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _titleCase(election),
+                  style: const TextStyle(
+                    color: AppColors.text,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+              SubmissionStatusBadge(item.status),
+            ],
+          ),
+          const SizedBox(height: 10),
+          _InfoChip(
+            icon: Icons.schedule_rounded,
+            label: _formatDate(item.createdAt),
+          ),
+        ],
       ),
     );
   }
@@ -192,10 +275,7 @@ class _InfoChip extends StatelessWidget {
 }
 
 String _formatDate(DateTime value) {
-  final hour = value.hour % 12 == 0 ? 12 : value.hour % 12;
-  final minute = value.minute.toString().padLeft(2, '0');
-  final period = value.hour >= 12 ? 'PM' : 'AM';
-  return '${value.day}/${value.month}/${value.year} $hour:$minute $period';
+  return formatGmtPlusOne(value);
 }
 
 String _sourceLabel(String value) {

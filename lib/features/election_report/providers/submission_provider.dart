@@ -16,7 +16,12 @@ final resultSubmissionRepositoryProvider = Provider(
 );
 
 final resultSubmissionsProvider = FutureProvider<List<ResultSubmission>>((ref) {
-  return ref.watch(resultSubmissionRepositoryProvider).submissions();
+  final userId = ref.watch(
+    authControllerProvider.select((state) => state.user?.id ?? ''),
+  );
+  return ref
+      .watch(resultSubmissionRepositoryProvider)
+      .submissions(userId: userId);
 });
 
 final submissionsProvider =

@@ -7,16 +7,15 @@ import 'package:flutter/foundation.dart';
 import 'api_interceptor.dart';
 
 class DioClient {
-  DioClient({String? baseUrl})
-    : this._(
-        baseUrl ??
-            const String.fromEnvironment(
-              'API_BASE_URL',
-              defaultValue: 'https://election_staging.on-forge.com/api/v1/',
-            ),
-      );
+  DioClient({String? baseUrl, Future<void> Function()? onUnauthorized})
+    : this._(baseUrl ?? configuredBaseUrl, onUnauthorized);
 
-  DioClient._(String resolvedBaseUrl)
+  static const configuredBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'https://election.dataphyte.com/api/v1/',
+  );
+
+  DioClient._(String resolvedBaseUrl, Future<void> Function()? onUnauthorized)
     : _baseUrl = resolvedBaseUrl,
       dio = Dio(
         BaseOptions(
@@ -39,7 +38,7 @@ class DioClient {
         },
       );
     }
-    dio.interceptors.add(ApiInterceptor());
+    dio.interceptors.add(ApiInterceptor(onUnauthorized: onUnauthorized));
   }
 
   final Dio dio;

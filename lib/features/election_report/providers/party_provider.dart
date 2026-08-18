@@ -8,6 +8,9 @@ final partyRepositoryProvider = Provider(
   (ref) => PartyRepository(ref.watch(dioClientProvider)),
 );
 
-final partiesProvider = FutureProvider<List<Party>>((ref) {
-  return ref.watch(partyRepositoryProvider).parties();
+final partiesProvider = FutureProvider.family<List<Party>, int>((
+  ref,
+  electionId,
+) {
+  return ref.watch(partyRepositoryProvider).cachedOrFetch(electionId);
 });

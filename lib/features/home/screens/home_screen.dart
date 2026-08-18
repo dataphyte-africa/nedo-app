@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../app/theme.dart';
 import '../../../core/services/sync_service.dart';
 import '../../../core/utils/number_format.dart';
+import '../../../core/utils/app_date_time.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/section_header.dart';
@@ -35,7 +36,31 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final submissions = ref.watch(submissionsProvider);
     final dashboardAsync = ref.watch(dashboardProvider);
     final dashboard = dashboardAsync.valueOrNull;
+    final localResultCount = submissions
+        .where((item) => item.type == SubmissionType.electionReport)
+        .length;
+    final localReportCount = submissions
+        .where((item) => item.type == SubmissionType.incident)
+        .length;
+    final displayedStats = DashboardStats(
+      totalSubmissions:
+          (dashboard?.stats.totalSubmissions ?? 0) + submissions.length,
+      electionDataCount:
+          (dashboard?.stats.electionDataCount ?? 0) + localResultCount,
+      incidentReportCount:
+          (dashboard?.stats.incidentReportCount ?? 0) + localReportCount,
+    );
     final contributor = dashboard?.contributor;
+    final pollingUnit = contributor?.pollingUnit.isNotEmpty == true
+        ? contributor!.pollingUnit
+        : user?.pollingUnit.isNotEmpty == true
+        ? user!.pollingUnit
+        : contributor?.registrationArea.isNotEmpty == true
+        ? contributor!.registrationArea
+        : user?.registrationArea ?? '-';
+    final lga = contributor?.lga.isNotEmpty == true
+        ? contributor!.lga
+        : user?.lga ?? '-';
     return Scaffold(
       appBar: AppBar(title: const Text('Dashboard')),
       body: ListView(
@@ -75,20 +100,47 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                Text(
-                  '${contributor?.registrationArea.isNotEmpty == true ? contributor!.registrationArea : user?.registrationArea ?? '-'} • ${contributor?.lga.isNotEmpty == true ? contributor!.lga : user?.lga ?? '-'} • ${contributor?.state.isNotEmpty == true ? contributor!.state : user?.state ?? '-'}',
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: .84),
-                    height: 1.35,
-                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.location_on_rounded,
+                      color: Colors.white.withValues(alpha: .84),
+                      size: 20,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            pollingUnit,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w800,
+                              height: 1.3,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Text(
+                            lga,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: .78),
+                              height: 1.3,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
           const SizedBox(height: 24),
           _DashboardStatsRow(
-            stats: dashboard?.stats,
-            loading: dashboardAsync.isLoading,
+            stats: displayedStats,
+            loading: dashboardAsync.isLoading && submissions.isEmpty,
           ),
           if (dashboardAsync.hasError) ...[
             const SizedBox(height: 10),
@@ -109,7 +161,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               const SizedBox(width: 12),
               Expanded(
                 child: _QuickAction(
-                  title: 'Incident Report',
+                  title: 'Updates/Incidents',
                   icon: Icons.report_rounded,
                   onTap: () => context.go('/incident'),
                 ),
@@ -161,7 +213,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                         item.type ==
                                                 SubmissionType.electionReport
                                             ? 'Result'
-                                            : 'Incident Report',
+                                            : 'Updates/Incidents',
                                         style: const TextStyle(
                                           fontWeight: FontWeight.w800,
                                         ),
@@ -239,7 +291,7 @@ class _DashboardStatsRow extends StatelessWidget {
         const SizedBox(width: 10),
         Expanded(
           child: _StatCard(
-            label: 'Incidents',
+            label: 'Updates/Incidents',
             value: loading ? '-' : formatCount(stats?.incidentReportCount ?? 0),
             icon: Icons.report_rounded,
           ),
@@ -334,7 +386,8 @@ class _DashboardSubmissionCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isResult = item.formType == 'election_data';
+    final isResult = item.isElectionResult;
+    final isReport = item.isIncidentReport;
     return AppCard(
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -342,7 +395,11 @@ class _DashboardSubmissionCard extends StatelessWidget {
           CircleAvatar(
             backgroundColor: AppColors.primary.withValues(alpha: .1),
             child: Icon(
-              isResult ? Icons.how_to_vote_rounded : Icons.report_rounded,
+              isResult
+                  ? Icons.how_to_vote_rounded
+                  : isReport
+                  ? Icons.report_rounded
+                  : Icons.description_rounded,
               color: AppColors.primary,
             ),
           ),
@@ -355,7 +412,11 @@ class _DashboardSubmissionCard extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        isResult ? 'Result' : 'Incident Report',
+                        isResult
+                            ? 'Result'
+                            : isReport
+                            ? 'Updates/Incidents'
+                            : 'Submission',
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),
@@ -409,10 +470,7 @@ String _submissionTitle(OfflineSubmission item) {
 }
 
 String _formatDate(DateTime value) {
-  final hour = value.hour % 12 == 0 ? 12 : value.hour % 12;
-  final minute = value.minute.toString().padLeft(2, '0');
-  final period = value.hour >= 12 ? 'PM' : 'AM';
-  return '${value.day}/${value.month}/${value.year} $hour:$minute $period';
+  return formatGmtPlusOne(value);
 }
 
 String _titleCase(String value) {

@@ -9,5 +9,8 @@ final dashboardRepositoryProvider = Provider(
 );
 
 final dashboardProvider = FutureProvider<DashboardData>((ref) {
-  return ref.watch(dashboardRepositoryProvider).dashboard();
+  final userId = ref.watch(
+    authControllerProvider.select((state) => state.user?.id ?? ''),
+  );
+  return ref.watch(dashboardRepositoryProvider).dashboard(userId: userId);
 });

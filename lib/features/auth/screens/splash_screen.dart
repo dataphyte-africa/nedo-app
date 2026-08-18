@@ -39,7 +39,7 @@ class _SplashScreenState extends State<SplashScreen> {
             ),
             SizedBox(height: 16),
             Text(
-              'Election Contributor',
+              'NEDO',
               style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
             ),
             SizedBox(height: 18),

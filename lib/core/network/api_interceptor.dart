@@ -7,6 +7,11 @@ import '../storage/shared_prefs_service.dart';
 import 'api_exception.dart';
 
 class ApiInterceptor extends Interceptor {
+  ApiInterceptor({this.onUnauthorized});
+
+  final Future<void> Function()? onUnauthorized;
+  Future<void>? _unauthorizedAction;
+
   @override
   Future<void> onRequest(
     RequestOptions options,
@@ -28,8 +33,15 @@ class ApiInterceptor extends Interceptor {
   }
 
   @override
-  void onError(DioException err, ErrorInterceptorHandler handler) {
+  Future<void> onError(
+    DioException err,
+    ErrorInterceptorHandler handler,
+  ) async {
     _logError(err);
+    if (err.response?.statusCode == 401 && SharedPrefsService.token != null) {
+      _unauthorizedAction ??= _handleUnauthorized();
+      await _unauthorizedAction;
+    }
     final message = switch (err.type) {
       DioExceptionType.connectionTimeout ||
       DioExceptionType.receiveTimeout ||
@@ -50,6 +62,14 @@ class ApiInterceptor extends Interceptor {
         error: ApiException(message, statusCode: err.response?.statusCode),
       ),
     );
+  }
+
+  Future<void> _handleUnauthorized() async {
+    try {
+      await onUnauthorized?.call();
+    } finally {
+      _unauthorizedAction = null;
+    }
   }
 
   void _logRequest(RequestOptions options) {

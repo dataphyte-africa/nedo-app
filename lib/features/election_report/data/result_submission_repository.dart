@@ -1,6 +1,7 @@
 import 'package:dio/dio.dart';
 
 import '../../../core/network/dio_client.dart';
+import '../../../core/storage/hive_service.dart';
 import '../models/result_submission.dart';
 
 class ResultSubmissionRepository {
@@ -8,19 +9,31 @@ class ResultSubmissionRepository {
 
   final DioClient _client;
 
-  Future<List<ResultSubmission>> submissions({int perPage = 20}) async {
-    final response = await _client.dio.get(
-      '/submissions',
-      data: {'form_type': 'election_data', 'per_page': perPage},
-      options: Options(contentType: Headers.jsonContentType),
-    );
-    return _extractList(response.data)
-        .whereType<Map>()
-        .map(
-          (item) => ResultSubmission.fromJson(Map<String, dynamic>.from(item)),
-        )
-        .toList();
+  Future<List<ResultSubmission>> submissions({
+    required String userId,
+    int perPage = 20,
+  }) async {
+    try {
+      final response = await _client.dio.get(
+        '/submissions',
+        data: {'form_type': 'election_data', 'per_page': perPage},
+        options: Options(contentType: Headers.jsonContentType),
+      );
+      final items = _extractList(response.data)
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList();
+      await HiveService.saveUserList('result_list', userId, items);
+      return _parse(items);
+    } on DioException {
+      final cached = HiveService.userList('result_list', userId);
+      if (cached != null) return _parse(cached);
+      rethrow;
+    }
   }
+
+  List<ResultSubmission> _parse(List<Map<String, dynamic>> items) =>
+      items.map(ResultSubmission.fromJson).toList();
 
   List<dynamic> _extractList(Object? data) {
     if (data is List) return data;

@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/storage/shared_prefs_service.dart';
+import '../core/widgets/exit_app_scope.dart';
 import '../features/auth/screens/login_screen.dart';
-import '../features/auth/screens/register_screen.dart';
+import '../features/auth/screens/forgot_password_screen.dart';
+import '../features/auth/screens/reset_password_screen.dart';
 import '../features/auth/screens/splash_screen.dart';
 import '../features/auth/screens/unlock_screen.dart';
 import '../features/election_report/models/result_submission.dart';
@@ -17,20 +19,41 @@ import '../features/incident/screens/incident_detail_screen.dart';
 import '../features/incident/screens/incident_list_screen.dart';
 import '../features/incident/screens/incident_report_screen.dart';
 import '../features/profile/screens/profile_screen.dart';
+import '../features/profile/screens/edit_profile_screen.dart';
+import '../features/profile/screens/update_password_screen.dart';
 
-final _rootKey = GlobalKey<NavigatorState>();
+final rootNavigatorKey = GlobalKey<NavigatorState>();
 
 final routerProvider = Provider<GoRouter>((ref) {
   return GoRouter(
-    navigatorKey: _rootKey,
+    navigatorKey: rootNavigatorKey,
     initialLocation: '/splash',
     routes: [
-      GoRoute(path: '/splash', builder: (_, __) => const SplashScreen()),
-      GoRoute(path: '/login', builder: (_, __) => const LoginScreen()),
-      GoRoute(path: '/register', builder: (_, __) => const RegisterScreen()),
-      GoRoute(path: '/unlock', builder: (_, __) => const UnlockScreen()),
+      GoRoute(
+        path: '/splash',
+        builder: (_, __) => const ExitAppScope(child: SplashScreen()),
+      ),
+      GoRoute(
+        path: '/login',
+        builder: (_, __) => const ExitAppScope(child: LoginScreen()),
+      ),
+      GoRoute(
+        path: '/password/forgot',
+        builder: (_, __) => const ForgotPasswordScreen(),
+      ),
+      GoRoute(
+        path: '/password/reset',
+        builder: (_, state) => ResetPasswordScreen(
+          initialEmail: state.uri.queryParameters['email'] ?? '',
+        ),
+      ),
+      GoRoute(
+        path: '/unlock',
+        builder: (_, __) => const ExitAppScope(child: UnlockScreen()),
+      ),
       StatefulShellRoute.indexedStack(
-        builder: (context, state, shell) => AppShell(shell: shell),
+        builder: (context, state, shell) =>
+            ExitAppScope(child: AppShell(shell: shell)),
         branches: [
           StatefulShellBranch(
             routes: [
@@ -86,6 +109,16 @@ final routerProvider = Provider<GoRouter>((ref) {
               GoRoute(
                 path: '/profile',
                 builder: (_, __) => const ProfileScreen(),
+                routes: [
+                  GoRoute(
+                    path: 'edit',
+                    builder: (_, __) => const EditProfileScreen(),
+                  ),
+                  GoRoute(
+                    path: 'password',
+                    builder: (_, __) => const UpdatePasswordScreen(),
+                  ),
+                ],
               ),
             ],
           ),
@@ -93,10 +126,30 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
     ],
     redirect: (context, state) {
-      final publicPaths = {'/splash', '/login', '/register', '/unlock'};
+      final publicPaths = {
+        '/splash',
+        '/login',
+        '/unlock',
+        '/password/forgot',
+        '/password/reset',
+      };
       final loggedIn = SharedPrefsService.isLoggedIn;
       if (!loggedIn && !publicPaths.contains(state.matchedLocation)) {
         return '/login';
+      }
+      final user = SharedPrefsService.user;
+      final locationSetupExemptPaths = {
+        '/splash',
+        '/unlock',
+        '/login',
+        '/password/forgot',
+        '/password/reset',
+        '/profile/edit',
+      };
+      if (loggedIn &&
+          user?.hasCompleteLocation != true &&
+          !locationSetupExemptPaths.contains(state.matchedLocation)) {
+        return '/profile/edit';
       }
       return null;
     },
@@ -113,7 +166,7 @@ class AppShell extends StatelessWidget {
       body: shell,
       bottomNavigationBar: BottomNavigationBar(
         currentIndex: shell.currentIndex,
-        onTap: (index) => shell.goBranch(index),
+        onTap: (index) => shell.goBranch(index, initialLocation: index == 3),
         items: const [
           BottomNavigationBarItem(
             icon: Icon(Icons.home_rounded),
@@ -121,7 +174,7 @@ class AppShell extends StatelessWidget {
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.report_rounded),
-            label: 'Incident',
+            label: 'Updates/Incidents',
           ),
           BottomNavigationBarItem(
             icon: Icon(Icons.how_to_vote_rounded),

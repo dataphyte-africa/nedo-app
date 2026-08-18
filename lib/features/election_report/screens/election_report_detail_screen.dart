@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../app/theme.dart';
 import '../../../core/utils/number_format.dart';
+import '../../../core/utils/app_date_time.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/section_header.dart';
@@ -105,8 +106,121 @@ class ElectionReportDetailScreen extends StatelessWidget {
                           ],
                         ),
                 ),
+                if (item.resultSheetUrls.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  const SectionHeader('Result sheets'),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      for (final url in item.resultSheetUrls)
+                        _ResultSheet(url: url),
+                    ],
+                  ),
+                ],
               ],
             ),
+    );
+  }
+}
+
+class _ResultSheet extends StatelessWidget {
+  const _ResultSheet({required this.url});
+
+  final String url;
+
+  Future<void> _showPreview(BuildContext context) {
+    return showDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        insetPadding: const EdgeInsets.all(16),
+        backgroundColor: Colors.black,
+        child: Stack(
+          children: [
+            SizedBox(
+              width: double.infinity,
+              height: MediaQuery.sizeOf(dialogContext).height * .78,
+              child: InteractiveViewer(
+                minScale: 1,
+                maxScale: 5,
+                child: Image.network(
+                  url,
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => const Center(
+                    child: Text(
+                      'Unable to load result sheet',
+                      style: TextStyle(color: Colors.white),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton.filled(
+                tooltip: 'Close preview',
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: 'Open result sheet preview',
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () => _showPreview(context),
+        child: Ink(
+          width: 108,
+          height: 108,
+          decoration: BoxDecoration(
+            color: AppColors.background,
+            border: Border.all(color: AppColors.border),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(13),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Image.network(
+                  url,
+                  fit: BoxFit.cover,
+                  loadingBuilder: (context, child, progress) => progress == null
+                      ? child
+                      : const Center(child: CircularProgressIndicator()),
+                  errorBuilder: (_, __, ___) => const Icon(
+                    Icons.broken_image_outlined,
+                    color: AppColors.muted,
+                  ),
+                ),
+                const Positioned(
+                  right: 6,
+                  bottom: 6,
+                  child: CircleAvatar(
+                    radius: 13,
+                    backgroundColor: Colors.black54,
+                    child: Icon(
+                      Icons.open_in_full_rounded,
+                      color: Colors.white,
+                      size: 14,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -152,10 +266,7 @@ class _DetailRow extends StatelessWidget {
 }
 
 String _formatDate(DateTime value) {
-  final hour = value.hour % 12 == 0 ? 12 : value.hour % 12;
-  final minute = value.minute.toString().padLeft(2, '0');
-  final period = value.hour >= 12 ? 'PM' : 'AM';
-  return '${value.day}/${value.month}/${value.year} $hour:$minute $period';
+  return formatGmtPlusOne(value);
 }
 
 String _sourceLabel(String value) {

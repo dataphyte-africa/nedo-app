@@ -3,11 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/theme.dart';
-import '../../../core/constants/mock_data.dart' as mock;
 import '../../../core/models/location_option.dart';
 import '../../../core/models/polling_unit.dart';
 import '../../../core/network/error_message.dart';
 import '../../../core/network/queue_decision.dart';
+import '../../../core/services/submission_location_service.dart';
 import '../../../core/storage/hive_service.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_card.dart';
@@ -16,8 +16,11 @@ import '../../../core/widgets/app_text_field.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/media_picker.dart';
 import '../../../core/widgets/section_header.dart';
+import '../../../core/widgets/submission_confirmation_dialog.dart';
+import '../../../core/widgets/submission_error_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../auth/providers/location_provider.dart';
+import '../../home/providers/dashboard_provider.dart';
 import '../models/app_election.dart';
 import '../models/offline_submission.dart';
 import '../models/party.dart';
@@ -39,13 +42,15 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
   final accredited = TextEditingController();
   final valid = TextEditingController();
   final rejected = TextEditingController();
-  final parties = <_PartyVote>[_PartyVote()];
+  final parties = <_PartyVote>[];
   final images = <String>[];
   int currentStep = 0;
   String? election;
   String source = 'Polling Unit';
   String? unitOrArea;
   bool loading = false;
+  bool partySyncScheduled = false;
+  final confirmedDiscrepancies = <String>{};
 
   bool get _canSubmit =>
       election != null &&
@@ -54,13 +59,15 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
       accredited.text.trim().isNotEmpty &&
       valid.text.trim().isNotEmpty &&
       rejected.text.trim().isNotEmpty &&
-      _voteTotalsError() == null &&
+      _voteTotalsInputError() == null &&
+      parties.isNotEmpty &&
       parties.every(
         (party) =>
             party.party.text.trim().isNotEmpty &&
             party.votes.text.trim().isNotEmpty,
       ) &&
-      _partyVotesError() == null;
+      _partyVotesInputError() == null &&
+      images.isNotEmpty;
 
   bool get _canContinue {
     switch (currentStep) {
@@ -72,11 +79,12 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
             valid.text.trim().isNotEmpty &&
             rejected.text.trim().isNotEmpty;
       case 2:
-        return parties.every(
-          (party) =>
-              party.party.text.trim().isNotEmpty &&
-              party.votes.text.trim().isNotEmpty,
-        );
+        return parties.isNotEmpty &&
+            parties.every(
+              (party) =>
+                  party.party.text.trim().isNotEmpty &&
+                  party.votes.text.trim().isNotEmpty,
+            );
       case 3:
         return _canSubmit;
       default:
@@ -113,21 +121,35 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
     }
   }
 
-  void _onFieldChanged() => setState(() => _saveDraft());
+  void _onFieldChanged() => setState(() {
+    confirmedDiscrepancies.clear();
+    _saveDraft();
+  });
 
-  void _nextStep() {
+  Future<void> _nextStep() async {
     if (!_canContinue) return;
     if (currentStep == 1) {
-      final error = _voteTotalsError();
+      final error = _voteTotalsInputError();
       if (error != null) {
         AppToast.error(context, error);
         return;
       }
+      final discrepancy = _voteTotalsDiscrepancy();
+      if (discrepancy != null &&
+          !await _confirmDiscrepancyIfNeeded(discrepancy)) {
+        return;
+      }
+      if (!mounted) return;
     }
     if (currentStep == 2) {
-      final error = _partyVotesError();
+      final error = _partyVotesInputError();
       if (error != null) {
         AppToast.error(context, error);
+        return;
+      }
+      final discrepancy = _partyVotesDiscrepancy();
+      if (discrepancy != null &&
+          !await _confirmDiscrepancyIfNeeded(discrepancy)) {
         return;
       }
     }
@@ -154,7 +176,7 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
     return null;
   }
 
-  String? _voteTotalsError() {
+  String? _voteTotalsInputError() {
     final registeredError = _numberError('Registered voters', registered);
     if (registeredError != null) return registeredError;
     final accreditedError = _numberError('Accredited voters', accredited);
@@ -163,31 +185,37 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
     if (validError != null) return validError;
     final rejectedError = _numberError('Rejected votes', rejected);
     if (rejectedError != null) return rejectedError;
+    return null;
+  }
+
+  String? _voteTotalsDiscrepancy() {
+    if (_voteTotalsInputError() != null) return null;
 
     final registeredVotes = _voteValue(registered)!;
     final accreditedVotes = _voteValue(accredited)!;
     final validVotes = _voteValue(valid)!;
     final rejectedVotes = _voteValue(rejected)!;
+    final reasons = <String>[];
 
     if (accreditedVotes > registeredVotes) {
-      return 'Accredited voters cannot be more than registered voters';
+      reasons.add('Accredited voters are more than registered voters.');
     }
     if (validVotes > registeredVotes) {
-      return 'Valid votes cannot be more than registered voters';
+      reasons.add('Valid votes are more than registered voters.');
     }
     if (rejectedVotes > registeredVotes) {
-      return 'Rejected votes cannot be more than registered voters';
+      reasons.add('Rejected votes are more than registered voters.');
     }
     if (validVotes > accreditedVotes) {
-      return 'Valid votes cannot be more than accredited voters';
+      reasons.add('Valid votes are more than accredited voters.');
     }
     if (rejectedVotes > accreditedVotes) {
-      return 'Rejected votes cannot be more than accredited voters';
+      reasons.add('Rejected votes are more than accredited voters.');
     }
     if (validVotes + rejectedVotes > accreditedVotes) {
-      return 'Valid and rejected votes cannot be more than accredited voters';
+      reasons.add('Valid and rejected votes are more than accredited voters.');
     }
-    return null;
+    return reasons.isEmpty ? null : reasons.join('\n');
   }
 
   String? _registeredValidator(String? _) {
@@ -195,95 +223,31 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
   }
 
   String? _accreditedValidator(String? _) {
-    final error = _numberError('Accredited voters', accredited);
-    if (error != null) return error;
-    final registeredVotes = _voteValue(registered);
-    final accreditedVotes = _voteValue(accredited);
-    if (registeredVotes != null &&
-        accreditedVotes != null &&
-        accreditedVotes > registeredVotes) {
-      return 'Cannot be more than registered voters';
-    }
-    return null;
+    return _numberError('Accredited voters', accredited);
   }
 
   String? _validValidator(String? _) {
-    final error = _numberError('Valid votes', valid);
-    if (error != null) return error;
-    final registeredVotes = _voteValue(registered);
-    final accreditedVotes = _voteValue(accredited);
-    final validVotes = _voteValue(valid);
-    if (registeredVotes != null &&
-        validVotes != null &&
-        validVotes > registeredVotes) {
-      return 'Cannot be more than registered voters';
-    }
-    if (accreditedVotes != null &&
-        validVotes != null &&
-        validVotes > accreditedVotes) {
-      return 'Cannot be more than accredited voters';
-    }
-    return null;
+    return _numberError('Valid votes', valid);
   }
 
   String? _rejectedValidator(String? _) {
-    final error = _numberError('Rejected votes', rejected);
-    if (error != null) return error;
-    final registeredVotes = _voteValue(registered);
-    final accreditedVotes = _voteValue(accredited);
-    final validVotes = _voteValue(valid);
-    final rejectedVotes = _voteValue(rejected);
-    if (registeredVotes != null &&
-        rejectedVotes != null &&
-        rejectedVotes > registeredVotes) {
-      return 'Cannot be more than registered voters';
-    }
-    if (accreditedVotes != null &&
-        rejectedVotes != null &&
-        rejectedVotes > accreditedVotes) {
-      return 'Cannot be more than accredited voters';
-    }
-    if (accreditedVotes != null &&
-        validVotes != null &&
-        rejectedVotes != null &&
-        validVotes + rejectedVotes > accreditedVotes) {
-      return 'Valid + rejected cannot exceed accredited voters';
-    }
-    return null;
+    return _numberError('Rejected votes', rejected);
   }
 
   String _partyKey(String value) {
     return value.trim().toLowerCase();
   }
 
-  String? _partyNameValidator(_PartyVote party) {
-    final name = party.party.text.trim();
-    if (name.isEmpty) return 'Required';
-    final key = _partyKey(name);
-    final matches = parties
-        .where((item) => _partyKey(item.party.text) == key)
-        .length;
-    if (matches > 1) return 'Party already added';
-    return null;
-  }
-
   String? _partyVoteValidator(_PartyVote party) {
-    final error = _numberError('Party votes', party.votes);
-    if (error != null) return error;
-    final validVotes = _voteValue(valid);
-    final partyVotes = _voteValue(party.votes);
-    if (validVotes != null && partyVotes != null && partyVotes > validVotes) {
-      return 'Cannot be more than valid votes';
-    }
-    return null;
+    return _numberError('Party votes', party.votes);
   }
 
-  String? _partyVotesError() {
+  String? _partyVotesInputError() {
     final validVotes = _voteValue(valid);
     if (validVotes == null) return 'Enter valid votes before party votes';
+    if (parties.isEmpty) return 'Party list is still loading';
 
     final seenParties = <String>{};
-    var totalPartyVotes = 0;
     for (final party in parties) {
       final name = party.party.text.trim();
       if (name.isEmpty) return 'Select a party';
@@ -295,21 +259,117 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
 
       final voteError = _numberError('Party votes', party.votes);
       if (voteError != null) return voteError;
+    }
+    return null;
+  }
+
+  String? _partyVotesDiscrepancy() {
+    if (_partyVotesInputError() != null) return null;
+    final validVotes = _voteValue(valid)!;
+    final reasons = <String>[];
+    var totalPartyVotes = 0;
+    for (final party in parties) {
+      final name = party.party.text.trim();
       final partyVotes = _voteValue(party.votes)!;
       if (partyVotes > validVotes) {
-        return '$name votes cannot be more than valid votes';
+        reasons.add('$name votes are more than valid votes.');
       }
       totalPartyVotes += partyVotes;
     }
 
     if (totalPartyVotes > validVotes) {
-      return 'Total party votes cannot be more than valid votes';
+      reasons.add('Total party votes are more than valid votes.');
     }
-    return null;
+    if (totalPartyVotes != validVotes) {
+      reasons.add('Total party votes do not equal valid votes.');
+    }
+    return reasons.isEmpty ? null : reasons.join('\n');
+  }
+
+  String? _allDiscrepancies() {
+    final reasons = [
+      _voteTotalsDiscrepancy(),
+      _partyVotesDiscrepancy(),
+    ].whereType<String>().toList();
+    return reasons.isEmpty ? null : reasons.join('\n');
+  }
+
+  String get _draftKey {
+    final userId = ref.read(authControllerProvider).user?.id;
+    return 'election_report_${userId ?? 'anonymous'}';
+  }
+
+  Future<bool> _confirmDiscrepancyIfNeeded(String reason) async {
+    if (confirmedDiscrepancies.contains(reason)) return true;
+    var checked = false;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            return AlertDialog(
+              insetPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 24,
+              ),
+              titlePadding: const EdgeInsets.fromLTRB(18, 20, 18, 0),
+              contentPadding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
+              actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              title: const Text("Results don't add up"),
+              content: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Please review this irregularity before continuing:',
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    reason,
+                    style: const TextStyle(
+                      color: AppColors.danger,
+                      fontWeight: FontWeight.w700,
+                      height: 1.35,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: checked,
+                    onChanged: (value) =>
+                        setDialogState(() => checked = value ?? false),
+                    title: const Text('Yes, the data is correct'),
+                    controlAffinity: ListTileControlAffinity.leading,
+                  ),
+                ],
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(false),
+                  child: const Text('Review'),
+                ),
+                FilledButton(
+                  onPressed: checked
+                      ? () => Navigator.of(context).pop(true)
+                      : null,
+                  child: const Text('Continue'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    if (confirmed == true) {
+      confirmedDiscrepancies.add(reason);
+      return true;
+    }
+    return false;
   }
 
   void _restore() {
-    final draft = HiveService.drafts.get('election_report');
+    final draft = HiveService.drafts.get(_draftKey);
     if (draft == null) {
       return;
     }
@@ -336,8 +396,48 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
     }
   }
 
+  void _syncPartiesFromOptions(List<Party> options) {
+    if (options.isEmpty || partySyncScheduled) return;
+    final partyNames = options.map((party) => party.displayName).toList();
+    final currentNames = parties.map((party) => party.party.text).toList();
+    final alreadySynced =
+        currentNames.length == partyNames.length &&
+        currentNames.indexed.every((entry) => entry.$2 == partyNames[entry.$1]);
+    if (alreadySynced) return;
+
+    partySyncScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      setState(() {
+        final existingByName = {
+          for (final party in parties) _partyKey(party.party.text): party,
+        };
+        final nextParties = <_PartyVote>[];
+        for (final name in partyNames) {
+          final existing = existingByName.remove(_partyKey(name));
+          if (existing != null) {
+            existing.party.text = name;
+            nextParties.add(existing);
+          } else {
+            nextParties.add(
+              _PartyVote(party: name)..addListener(_onFieldChanged),
+            );
+          }
+        }
+        for (final party in existingByName.values) {
+          party.dispose(_onFieldChanged);
+        }
+        parties
+          ..clear()
+          ..addAll(nextParties);
+        partySyncScheduled = false;
+        _saveDraft();
+      });
+    });
+  }
+
   void _saveDraft() {
-    HiveService.drafts.put('election_report', {
+    HiveService.drafts.put(_draftKey, {
       'election': election,
       'source': source,
       'unitOrArea': unitOrArea,
@@ -349,6 +449,27 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
       'parties': parties
           .map((p) => {'party': p.party.text, 'votes': p.votes.text})
           .toList(),
+    });
+  }
+
+  void _resetForm() {
+    HiveService.drafts.delete(_draftKey);
+    setState(() {
+      currentStep = 0;
+      election = null;
+      source = 'Polling Unit';
+      unitOrArea = null;
+      registered.clear();
+      accredited.clear();
+      valid.clear();
+      rejected.clear();
+      confirmedDiscrepancies.clear();
+      images.clear();
+      for (final party in parties) {
+        party.dispose(_onFieldChanged);
+      }
+      parties.clear();
+      partySyncScheduled = false;
     });
   }
 
@@ -379,35 +500,75 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
       if (pollingUnit != null) 'polling_unit_id': pollingUnit.id,
       if (registrationAreaId != null)
         'registration_area_id': registrationAreaId,
-      'registered_voters': registered.text,
-      'accredited_voters': accredited.text,
-      'valid_votes': valid.text,
-      'rejected_votes': rejected.text,
+      'registered_voters': _voteValue(registered)!,
+      'accredited_voters': _voteValue(accredited)!,
+      'valid_votes': _voteValue(valid)!,
+      'rejected_votes': _voteValue(rejected)!,
       'party_votes': parties
-          .map((p) => {'party': p.party.text, 'votes': p.votes.text})
+          .map((p) => {'party': p.party.text, 'votes': _voteValue(p.votes)!})
           .toList(),
+      if (_allDiscrepancies() != null) 'discrepancy_confirmed': true,
       if (election != null) '_election_name': election,
       if (unitOrArea != null) '_location_name': unitOrArea,
     };
   }
 
   Future<void> _submit() async {
+    if (images.isEmpty) {
+      await showSubmissionErrorDialog(
+        context,
+        'Attach at least one result-sheet image.',
+      );
+      return;
+    }
     if (!_canSubmit) {
+      await showSubmissionErrorDialog(
+        context,
+        'Review all required election result fields before submitting.',
+      );
       return;
     }
     if (!formKey.currentState!.validate()) {
+      await showSubmissionErrorDialog(
+        context,
+        'Review the highlighted election result fields.',
+      );
       return;
     }
-    final elections = ref.read(electionsProvider).valueOrNull ?? const [];
+    final discrepancy = _allDiscrepancies();
+    if (discrepancy != null &&
+        !await _confirmDiscrepancyIfNeeded(discrepancy)) {
+      return;
+    }
+    if (!mounted) return;
+    if (!await confirmSubmission(context, submissionName: 'result')) return;
+    if (!mounted) return;
     final lgaId = int.tryParse(
       ref.read(authControllerProvider).user?.lgaId ?? '',
     );
-    final pollingUnits =
-        ref.read(pollingUnitsProvider(lgaId)).valueOrNull ??
-        const <PollingUnit>[];
-    final registrationAreas =
-        ref.read(registrationAreasProvider(lgaId)).valueOrNull ??
-        const <LocationOption>[];
+    setState(() => loading = true);
+    late final List<AppElection> elections;
+    late final List<PollingUnit> pollingUnits;
+    late final List<LocationOption> registrationAreas;
+    try {
+      elections = await ref.read(electionsProvider.future);
+      if (source == 'Polling Unit') {
+        pollingUnits = await ref.read(pollingUnitsProvider(lgaId).future);
+        registrationAreas = const [];
+      } else {
+        pollingUnits = const [];
+        registrationAreas = await ref.read(
+          registrationAreasProvider(lgaId).future,
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => loading = false);
+        await showSubmissionErrorDialog(context, errorMessage(error));
+      }
+      return;
+    }
+    if (!mounted) return;
     final payload = _payload(
       elections: elections,
       pollingUnits: pollingUnits,
@@ -417,13 +578,24 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
         payload.containsKey('polling_unit_id') ||
         payload.containsKey('registration_area_id');
     if (!payload.containsKey('election_id') || !hasLocationId) {
-      AppToast.error(
+      setState(() => loading = false);
+      await showSubmissionErrorDialog(
         context,
-        'Election and location data are still loading. Please try again.',
+        'The selected election or location is no longer available. Please select it again.',
       );
       return;
     }
-    setState(() => loading = true);
+    try {
+      final coordinates = await const SubmissionLocationService()
+          .currentCoordinates();
+      payload.addAll(coordinates.toPayload());
+    } catch (error) {
+      if (mounted) {
+        setState(() => loading = false);
+        await showSubmissionErrorDialog(context, errorMessage(error));
+      }
+      return;
+    }
     final user = ref.read(authControllerProvider).user;
     final submission = OfflineSubmission(
       id: 'election-${DateTime.now().microsecondsSinceEpoch}',
@@ -438,8 +610,9 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
       await ref
           .read(submissionRepositoryProvider)
           .submitElectionResult(submission.payload, submission.mediaPaths);
-      await HiveService.drafts.delete('election_report');
+      await HiveService.drafts.delete(_draftKey);
       ref.invalidate(resultSubmissionsProvider);
+      ref.invalidate(dashboardProvider);
       if (mounted) {
         AppToast.success(context, 'Election report submitted.');
         context.go('/election-report');
@@ -447,14 +620,18 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
     } catch (error) {
       if (shouldQueueSubmission(error)) {
         await ref.read(submissionsProvider.notifier).saveOffline(submission);
+        await HiveService.drafts.delete(_draftKey);
         if (mounted) {
           AppToast.info(
             context,
-            'Saved offline. It will sync when internet returns.',
+            'Result queued. You can create another one, and it will upload when you are online.',
           );
+          _resetForm();
+          context.go('/election-report');
         }
       } else if (mounted) {
-        AppToast.error(context, errorMessage(error));
+        setState(() => loading = false);
+        await showSubmissionErrorDialog(context, errorMessage(error));
       }
     } finally {
       if (mounted) {
@@ -483,13 +660,17 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
         .map((election) => election.name)
         .toList();
     final locations = source == 'Polling Unit'
-        ? (pollingUnitNames.isNotEmpty ? pollingUnitNames : mock.pollingUnits)
-        : (registrationAreaNames.isNotEmpty
-              ? registrationAreaNames
-              : (mock.registrationAreasByLga['Ikeja'] ?? const <String>[]));
-    final partyOptionsAsync = ref.watch(partiesProvider);
+        ? pollingUnitNames
+        : registrationAreaNames;
+    final selectedElectionId = electionOptions
+        .where((item) => item.name == election)
+        .map((item) => item.id)
+        .firstOrNull;
+    final partyOptionsAsync = selectedElectionId == null
+        ? const AsyncValue<List<Party>>.data([])
+        : ref.watch(partiesProvider(selectedElectionId));
     final partyOptions = partyOptionsAsync.valueOrNull ?? const <Party>[];
-    final partyNames = partyOptions.map((party) => party.displayName).toList();
+    _syncPartiesFromOptions(partyOptions);
     return Scaffold(
       appBar: AppBar(title: const Text('Result')),
       body: Form(
@@ -515,15 +696,23 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
                         label: electionsAsync.isLoading
                             ? 'Loading elections'
                             : 'Select election',
-                        items: electionNames.isNotEmpty
-                            ? electionNames
-                            : mock.elections,
+                        items: electionNames,
                         value: election,
                         required: true,
-                        onChanged: (value) => setState(() {
-                          election = value;
-                          _saveDraft();
-                        }),
+                        onChanged: electionNames.isEmpty
+                            ? null
+                            : (value) => setState(() {
+                                if (value != election) {
+                                  for (final party in parties) {
+                                    party.dispose(_onFieldChanged);
+                                  }
+                                  parties.clear();
+                                  partySyncScheduled = false;
+                                  confirmedDiscrepancies.clear();
+                                }
+                                election = value;
+                                _saveDraft();
+                              }),
                       ),
                       const SizedBox(height: 14),
                       AppDropdown(
@@ -543,10 +732,12 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
                         items: locations,
                         value: unitOrArea,
                         required: true,
-                        onChanged: (value) => setState(() {
-                          unitOrArea = value;
-                          _saveDraft();
-                        }),
+                        onChanged: locations.isEmpty
+                            ? null
+                            : (value) => setState(() {
+                                unitOrArea = value;
+                                _saveDraft();
+                              }),
                       ),
                     ],
                   ),
@@ -589,76 +780,96 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
                   ),
                   _StepScrollView(
                     children: [
-                      SectionHeader(
-                        'Party votes',
-                        action: TextButton.icon(
-                          onPressed: () => setState(() {
-                            final party = _PartyVote()
-                              ..addListener(_onFieldChanged);
-                            parties.add(party);
-                          }),
-                          icon: const Icon(Icons.add),
-                          label: const Text('Add Party'),
-                        ),
-                      ),
+                      const SectionHeader('Party votes'),
                       const SizedBox(height: 10),
+                      if (partyOptionsAsync.isLoading && parties.isEmpty)
+                        const AppCard(
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                              SizedBox(width: 12),
+                              Expanded(
+                                child: Text(
+                                  'Loading parties...',
+                                  style: TextStyle(
+                                    color: AppColors.muted,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (partyOptionsAsync.hasError && parties.isEmpty)
+                        AppCard(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Unable to load parties.',
+                                style: TextStyle(
+                                  color: AppColors.danger,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const SizedBox(height: 8),
+                              TextButton.icon(
+                                onPressed: () => ref.invalidate(
+                                  partiesProvider(selectedElectionId!),
+                                ),
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: const Text('Retry'),
+                              ),
+                            ],
+                          ),
+                        ),
                       ...parties.indexed.map(
                         (entry) => Padding(
                           padding: const EdgeInsets.only(bottom: 10),
                           child: AppCard(
                             padding: const EdgeInsets.all(12),
                             child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                partyNames.isEmpty
-                                    ? AppTextField(
-                                        label: partyOptionsAsync.isLoading
-                                            ? 'Loading parties'
-                                            : 'Party',
-                                        controller: entry.$2.party,
-                                        required: true,
-                                        validator: (_) =>
-                                            _partyNameValidator(entry.$2),
-                                      )
-                                    : AppDropdown(
-                                        label: 'Party',
-                                        items: partyNames,
-                                        value: entry.$2.party.text,
-                                        required: true,
-                                        onChanged: (value) => setState(() {
-                                          entry.$2.party.text = value ?? '';
-                                          _saveDraft();
-                                        }),
-                                      ),
+                                Text(
+                                  entry.$2.party.text,
+                                  style: const TextStyle(
+                                    color: AppColors.text,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
                                 const SizedBox(height: 10),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: AppTextField(
-                                        label: 'Votes',
-                                        controller: entry.$2.votes,
-                                        required: true,
-                                        keyboardType: TextInputType.number,
-                                        validator: (_) =>
-                                            _partyVoteValidator(entry.$2),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      onPressed: parties.length == 1
-                                          ? null
-                                          : () => setState(() {
-                                              parties
-                                                  .removeAt(entry.$1)
-                                                  .dispose(_onFieldChanged);
-                                            }),
-                                      icon: const Icon(Icons.delete_outline),
-                                    ),
-                                  ],
+                                AppTextField(
+                                  label: 'Votes',
+                                  controller: entry.$2.votes,
+                                  required: true,
+                                  keyboardType: TextInputType.number,
+                                  validator: (_) =>
+                                      _partyVoteValidator(entry.$2),
                                 ),
                               ],
                             ),
                           ),
                         ),
                       ),
+                      if (!partyOptionsAsync.isLoading &&
+                          !partyOptionsAsync.hasError &&
+                          parties.isEmpty)
+                        const AppCard(
+                          child: Text(
+                            'No parties available yet.',
+                            style: TextStyle(
+                              color: AppColors.muted,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                   _StepScrollView(
@@ -668,7 +879,7 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            const SectionHeader('Result sheet images'),
+                            const SectionHeader('Result sheet images *'),
                             const SizedBox(height: 10),
                             MediaPicker(
                               paths: images,
@@ -683,10 +894,10 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
                             if (images.isEmpty) ...[
                               const SizedBox(height: 18),
                               const Text(
-                                'No result sheet image attached yet',
+                                'At least one result-sheet image is required.',
                                 style: TextStyle(
-                                  color: AppColors.muted,
-                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.danger,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                             ],
@@ -711,7 +922,7 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
                     if (currentStep > 0) ...[
                       Expanded(
                         child: AppButton(
-                          label: 'Back',
+                          label: 'Previous',
                           icon: Icons.arrow_back_rounded,
                           secondary: true,
                           onPressed: loading ? null : _previousStep,
@@ -720,17 +931,18 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
                       const SizedBox(width: 12),
                     ],
                     Expanded(
-                      flex: currentStep == 0 ? 1 : 2,
                       child: AppButton(
-                        label: currentStep == 3 ? 'Submit result' : 'Continue',
+                        label: currentStep == 3 ? 'Submit result' : 'Next',
                         icon: currentStep == 3
                             ? Icons.cloud_upload_rounded
                             : Icons.arrow_forward_rounded,
                         loading: loading,
-                        onPressed: !_canContinue || loading
+                        onPressed: loading
                             ? null
                             : currentStep == 3
                             ? _submit
+                            : !_canContinue
+                            ? null
                             : _nextStep,
                       ),
                     ),

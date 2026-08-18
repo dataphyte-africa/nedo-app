@@ -8,11 +8,11 @@ import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
 import '../../../app/theme.dart';
-import '../../../core/constants/mock_data.dart' as mock;
 import '../../../core/models/location_option.dart';
 import '../../../core/models/polling_unit.dart';
 import '../../../core/network/error_message.dart';
 import '../../../core/network/queue_decision.dart';
+import '../../../core/services/submission_location_service.dart';
 import '../../../core/storage/hive_service.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_card.dart';
@@ -21,12 +21,17 @@ import '../../../core/widgets/app_text_field.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/media_picker.dart';
 import '../../../core/widgets/section_header.dart';
+import '../../../core/widgets/submission_confirmation_dialog.dart';
+import '../../../core/widgets/submission_error_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../auth/providers/location_provider.dart';
 import '../../election_report/models/app_election.dart';
 import '../../election_report/models/offline_submission.dart';
 import '../../election_report/providers/election_provider.dart';
 import '../../election_report/providers/submission_provider.dart';
+import '../../home/providers/dashboard_provider.dart';
+import '../models/incident_category.dart';
+import '../providers/incident_category_provider.dart';
 import '../providers/incident_submission_provider.dart';
 
 class IncidentReportScreen extends ConsumerStatefulWidget {
@@ -53,11 +58,26 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
   Duration recordingDuration = Duration.zero;
   bool loading = false;
   bool recordingAudio = false;
+  bool _suppressDraftWrites = false;
+
+  bool get _hasValidCategory {
+    final selected = category;
+    if (selected == null) return false;
+    final options =
+        ref.read(incidentCategoriesProvider).valueOrNull ??
+        const <IncidentCategory>[];
+    return options.any(
+      (option) =>
+          option.value == selected ||
+          option.label == selected ||
+          option.value == _apiKey(selected),
+    );
+  }
 
   bool get _canSubmit =>
       election != null &&
       location != null &&
-      category != null &&
+      _hasValidCategory &&
       incidentTime.text.trim().isNotEmpty &&
       description.text.trim().isNotEmpty &&
       !recordingAudio;
@@ -65,7 +85,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
   bool get _canContinue {
     switch (currentStep) {
       case 0:
-        return election != null && category != null;
+        return election != null && _hasValidCategory;
       case 1:
         return location != null;
       case 2:
@@ -79,10 +99,15 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     }
   }
 
+  String get _draftKey {
+    final userId = ref.read(authControllerProvider).user?.id;
+    return 'incident_report_${userId ?? 'anonymous'}';
+  }
+
   @override
   void initState() {
     super.initState();
-    final draft = HiveService.drafts.get('incident_report');
+    final draft = HiveService.drafts.get(_draftKey);
     if (draft != null) {
       election = draft['election'] as String?;
       locationType = draft['locationType'] as String? ?? locationType;
@@ -91,6 +116,19 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
       incidentTime.text = draft['incidentTime']?.toString() ?? '';
       description.text = draft['description']?.toString() ?? '';
       media.addAll(List<String>.from(draft['media'] as List? ?? const []));
+      final savedAudioPath = draft['audioPath']?.toString();
+      audioPath =
+          savedAudioPath != null &&
+              savedAudioPath.isNotEmpty &&
+              File(savedAudioPath).existsSync()
+          ? savedAudioPath
+          : null;
+      if (savedAudioPath != null &&
+          savedAudioPath.isNotEmpty &&
+          audioPath == null) {
+        draft['audioPath'] = null;
+        HiveService.drafts.put(_draftKey, draft);
+      }
     }
     incidentTime.addListener(_onFieldChanged);
     description.addListener(_onFieldChanged);
@@ -109,10 +147,14 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     super.dispose();
   }
 
-  void _onFieldChanged() => setState(() => _saveDraft());
+  void _onFieldChanged() {
+    if (_suppressDraftWrites) return;
+    setState(_saveDraft);
+  }
 
   void _saveDraft() {
-    HiveService.drafts.put('incident_report', {
+    if (_suppressDraftWrites) return;
+    HiveService.drafts.put(_draftKey, {
       'election': election,
       'locationType': locationType,
       'location': location,
@@ -120,6 +162,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
       'incidentTime': incidentTime.text,
       'description': description.text,
       'media': media,
+      'audioPath': audioPath,
     });
   }
 
@@ -168,22 +211,38 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
         .replaceAll(RegExp(r'^_+|_+$'), '');
   }
 
-  void _resetForm() {
-    HiveService.drafts.delete('incident_report');
+  String? _descriptionError(String? value) {
+    final text = value?.trim() ?? '';
+    if (text.isEmpty) return 'Required';
+    if (text.length < 10) {
+      return 'Description must be at least 10 characters';
+    }
+    return null;
+  }
+
+  Future<void> _resetForm({required bool deleteAudioFile}) async {
+    final previousAudioPath = audioPath;
+    _suppressDraftWrites = true;
+    recordingTimer?.cancel();
     setState(() {
       currentStep = 0;
       election = null;
       locationType = 'Polling Unit';
       location = null;
       category = null;
-      incidentTime.clear();
-      description.clear();
       audioPath = null;
       recordingDuration = Duration.zero;
       recordingAudio = false;
-      recordingTimer?.cancel();
       media.clear();
+      incidentTime.clear();
+      description.clear();
     });
+    try {
+      await HiveService.drafts.delete(_draftKey);
+      if (deleteAudioFile) await _deleteAudioFile(previousAudioPath);
+    } finally {
+      _suppressDraftWrites = false;
+    }
   }
 
   Future<void> _startAudioRecording() async {
@@ -198,7 +257,10 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
 
     await _deleteAudioFile(audioPath);
     if (mounted) {
-      setState(() => audioPath = null);
+      setState(() {
+        audioPath = null;
+        _saveDraft();
+      });
     }
 
     final directory = await getApplicationDocumentsDirectory();
@@ -275,35 +337,72 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
   }
 
   Future<void> _submit() async {
-    if (!_canSubmit) {
+    if (election == null || !_hasValidCategory) {
+      setState(() => currentStep = 0);
+      await showSubmissionErrorDialog(
+        context,
+        'Select an election and report category.',
+      );
+      return;
+    }
+    if (location == null) {
+      setState(() => currentStep = 1);
+      await showSubmissionErrorDialog(context, 'Select the report location.');
+      return;
+    }
+    if (recordingAudio) {
+      setState(() => currentStep = 2);
+      await showSubmissionErrorDialog(
+        context,
+        'Stop the audio recording before submitting.',
+      );
+      return;
+    }
+    if (incidentTime.text.trim().isEmpty ||
+        description.text.trim().length < 10) {
+      setState(() => currentStep = 2);
+      await showSubmissionErrorDialog(
+        context,
+        'Enter the report time and a valid description.',
+      );
       return;
     }
     if (!formKey.currentState!.validate()) {
+      setState(() => currentStep = 0);
+      await showSubmissionErrorDialog(
+        context,
+        'Review the required report details.',
+      );
       return;
     }
-    final elections = ref.read(electionsProvider).valueOrNull ?? const [];
-    final pollingUnits =
-        ref
-            .read(
-              pollingUnitsProvider(
-                int.tryParse(
-                  ref.read(authControllerProvider).user?.lgaId ?? '',
-                ),
-              ),
-            )
-            .valueOrNull ??
-        const <PollingUnit>[];
-    final registrationAreas =
-        ref
-            .read(
-              registrationAreasProvider(
-                int.tryParse(
-                  ref.read(authControllerProvider).user?.lgaId ?? '',
-                ),
-              ),
-            )
-            .valueOrNull ??
-        const <LocationOption>[];
+    if (!await confirmSubmission(context, submissionName: 'report')) return;
+    if (!mounted) return;
+    setState(() => loading = true);
+    final lgaId = int.tryParse(
+      ref.read(authControllerProvider).user?.lgaId ?? '',
+    );
+    late final List<AppElection> elections;
+    late final List<PollingUnit> pollingUnits;
+    late final List<LocationOption> registrationAreas;
+    try {
+      elections = await ref.read(electionsProvider.future);
+      if (locationType == 'Polling Unit') {
+        pollingUnits = await ref.read(pollingUnitsProvider(lgaId).future);
+        registrationAreas = const [];
+      } else {
+        pollingUnits = const [];
+        registrationAreas = await ref.read(
+          registrationAreasProvider(lgaId).future,
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => loading = false);
+        await showSubmissionErrorDialog(context, errorMessage(error));
+      }
+      return;
+    }
+    if (!mounted) return;
     final payload = _payload(
       elections: elections,
       pollingUnits: pollingUnits,
@@ -313,13 +412,24 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
         payload.containsKey('polling_unit_id') ||
         payload.containsKey('registration_area_id');
     if (!payload.containsKey('election_id') || !hasLocationId) {
-      AppToast.error(
+      setState(() => loading = false);
+      await showSubmissionErrorDialog(
         context,
-        'Election and location data are still loading. Please try again.',
+        'The selected election or location is no longer available. Please select it again.',
       );
       return;
     }
-    setState(() => loading = true);
+    try {
+      final coordinates = await const SubmissionLocationService()
+          .currentCoordinates();
+      payload.addAll(coordinates.toPayload());
+    } catch (error) {
+      if (mounted) {
+        setState(() => loading = false);
+        await showSubmissionErrorDialog(context, errorMessage(error));
+      }
+      return;
+    }
     final user = ref.read(authControllerProvider).user;
     final submission = OfflineSubmission(
       id: 'incident-${DateTime.now().microsecondsSinceEpoch}',
@@ -335,24 +445,26 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
           .read(submissionRepositoryProvider)
           .submitIncident(submission.payload, submission.mediaPaths);
       ref.invalidate(incidentSubmissionsProvider);
+      ref.invalidate(dashboardProvider);
       if (mounted) {
-        AppToast.success(context, 'Incident report submitted.');
-        _resetForm();
+        AppToast.success(context, 'Report submitted.');
+        await _resetForm(deleteAudioFile: true);
+        if (!mounted) return;
         context.go('/incident');
       }
     } catch (error) {
       if (shouldQueueSubmission(error)) {
         await ref.read(submissionsProvider.notifier).saveOffline(submission);
-        await HiveService.drafts.delete('incident_report');
         if (mounted) {
           AppToast.info(
             context,
-            'Incident queued. You can create another one, and it will upload when you are online.',
+            'Report queued. You can create another one, and it will upload when you are online.',
           );
-          _resetForm();
+          await _resetForm(deleteAudioFile: false);
         }
       } else if (mounted) {
-        AppToast.error(context, errorMessage(error));
+        setState(() => loading = false);
+        await showSubmissionErrorDialog(context, errorMessage(error));
       }
     } finally {
       if (mounted) {
@@ -364,6 +476,14 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
   void _nextStep() {
     if (!_canContinue) {
       return;
+    }
+    if (currentStep == 2) {
+      final error = _descriptionError(description.text);
+      if (error != null) {
+        formKey.currentState?.validate();
+        AppToast.error(context, error);
+        return;
+      }
     }
     if (currentStep < 3) {
       setState(() => currentStep += 1);
@@ -386,6 +506,21 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     final electionNames = electionOptions
         .map((election) => election.name)
         .toList();
+    final categoriesAsync = ref.watch(incidentCategoriesProvider);
+    final categoryOptions =
+        categoriesAsync.valueOrNull ?? const <IncidentCategory>[];
+    final categoryLabels = categoryOptions
+        .map((category) => category.label)
+        .toList();
+    final selectedCategoryLabel = categoryOptions
+        .where(
+          (option) =>
+              option.value == category ||
+              option.label == category ||
+              option.value == _apiKey(category ?? ''),
+        )
+        .map((option) => option.label)
+        .firstOrNull;
     final pollingUnitsAsync = ref.watch(pollingUnitsProvider(lgaId));
     final pollingUnitNames = (pollingUnitsAsync.valueOrNull ?? const [])
         .map((unit) => unit.displayName)
@@ -396,12 +531,10 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
             .map((area) => area.name)
             .toList();
     final locations = locationType == 'Polling Unit'
-        ? (pollingUnitNames.isNotEmpty ? pollingUnitNames : mock.pollingUnits)
-        : (registrationAreaNames.isNotEmpty
-              ? registrationAreaNames
-              : (mock.registrationAreasByLga['Ikeja'] ?? const <String>[]));
+        ? pollingUnitNames
+        : registrationAreaNames;
     return Scaffold(
-      appBar: AppBar(title: const Text('Incident Report')),
+      appBar: AppBar(title: const Text('Updates/Incidents')),
       body: Form(
         key: formKey,
         onChanged: _saveDraft,
@@ -419,41 +552,65 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
                     children: [
                       const _DraftNotice(),
                       const SizedBox(height: 22),
-                      const SectionHeader('Incident details'),
+                      const SectionHeader('Report details'),
                       const SizedBox(height: 12),
                       AppDropdown(
                         label: electionsAsync.isLoading
                             ? 'Loading elections'
                             : 'Select election',
-                        items: electionNames.isNotEmpty
-                            ? electionNames
-                            : mock.elections,
+                        items: electionNames,
                         value: election,
                         required: true,
-                        onChanged: (value) => setState(() {
-                          election = value;
-                          _saveDraft();
-                        }),
+                        onChanged: electionNames.isEmpty
+                            ? null
+                            : (value) => setState(() {
+                                election = value;
+                                _saveDraft();
+                              }),
                       ),
+                      if (electionsAsync.hasError)
+                        _DataRetryButton(
+                          label: 'Retry loading elections',
+                          onPressed: () => ref.invalidate(electionsProvider),
+                        ),
                       const SizedBox(height: 14),
                       AppDropdown(
-                        label: 'Incident category',
-                        items: mock.incidentCategories,
-                        value: category,
+                        label: categoriesAsync.isLoading
+                            ? 'Loading report categories'
+                            : 'Report category',
+                        items: categoryLabels,
+                        value: selectedCategoryLabel,
                         required: true,
-                        onChanged: (value) => setState(() {
-                          category = value;
-                          _saveDraft();
-                        }),
+                        onChanged: categoryLabels.isEmpty
+                            ? null
+                            : (label) => setState(() {
+                                category = categoryOptions
+                                    .where((option) => option.label == label)
+                                    .map((option) => option.value)
+                                    .firstOrNull;
+                                _saveDraft();
+                              }),
                       ),
+                      if (categoriesAsync.hasError) ...[
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: () =>
+                                ref.invalidate(incidentCategoriesProvider),
+                            icon: const Icon(Icons.refresh_rounded),
+                            label: const Text('Retry loading categories'),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                   _StepScrollView(
                     children: [
-                      const SectionHeader('Incident location'),
+                      const SectionHeader('Report location'),
                       const SizedBox(height: 12),
                       AppDropdown(
-                        label: 'Incident location',
+                        label: 'Report location',
                         items: const ['Polling Unit', 'Registration Area'],
                         value: locationType,
                         required: true,
@@ -476,11 +633,22 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
                         items: locations,
                         value: location,
                         required: true,
-                        onChanged: (value) => setState(() {
-                          location = value;
-                          _saveDraft();
-                        }),
+                        onChanged: locations.isEmpty
+                            ? null
+                            : (value) => setState(() {
+                                location = value;
+                                _saveDraft();
+                              }),
                       ),
+                      if (pollingUnitsAsync.hasError ||
+                          registrationAreasAsync.hasError)
+                        _DataRetryButton(
+                          label: 'Retry loading locations',
+                          onPressed: () {
+                            ref.invalidate(pollingUnitsProvider(lgaId));
+                            ref.invalidate(registrationAreasProvider(lgaId));
+                          },
+                        ),
                       const SizedBox(height: 16),
                       Container(
                         padding: const EdgeInsets.all(14),
@@ -497,7 +665,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
                             SizedBox(width: 10),
                             Expanded(
                               child: Text(
-                                'Choose where the incident happened so the report can be routed correctly.',
+                                'Choose where the event happened so the report can be routed correctly.',
                                 style: TextStyle(
                                   color: AppColors.primaryDark,
                                   fontWeight: FontWeight.w600,
@@ -521,7 +689,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
                         validator: (value) =>
                             value == null || value.isEmpty ? 'Required' : null,
                         decoration: const InputDecoration(
-                          labelText: 'Incident time *',
+                          labelText: 'Report time *',
                           suffixIcon: Icon(Icons.schedule_rounded),
                         ),
                       ),
@@ -531,14 +699,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
                         controller: description,
                         required: true,
                         maxLines: 6,
-                        validator: (value) {
-                          final text = value?.trim() ?? '';
-                          if (text.isEmpty) return 'Required';
-                          if (text.length < 10) {
-                            return 'Description must be at least 10 characters';
-                          }
-                          return null;
-                        },
+                        validator: _descriptionError,
                       ),
                       const SizedBox(height: 18),
                       _AudioRecorderCard(
@@ -576,7 +737,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
                     if (currentStep > 0) ...[
                       Expanded(
                         child: AppButton(
-                          label: 'Back',
+                          label: 'Previous',
                           icon: Icons.arrow_back_rounded,
                           secondary: true,
                           onPressed: loading ? null : _previousStep,
@@ -585,19 +746,18 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
                       const SizedBox(width: 12),
                     ],
                     Expanded(
-                      flex: currentStep == 0 ? 1 : 2,
                       child: AppButton(
-                        label: currentStep == 3
-                            ? 'Submit incident report'
-                            : 'Continue',
+                        label: currentStep == 3 ? 'Submit report' : 'Next',
                         icon: currentStep == 3
                             ? Icons.cloud_upload_rounded
                             : Icons.arrow_forward_rounded,
                         loading: loading,
-                        onPressed: !_canContinue || loading
+                        onPressed: loading
                             ? null
                             : currentStep == 3
                             ? _submit
+                            : !_canContinue
+                            ? null
                             : _nextStep,
                       ),
                     ),
@@ -891,13 +1051,13 @@ class _MediaEvidenceStep extends StatelessWidget {
                 child: const Column(
                   children: [
                     Icon(
-                      Icons.cloud_upload_rounded,
+                      Icons.add_a_photo_rounded,
                       color: AppColors.primary,
                       size: 42,
                     ),
                     SizedBox(height: 10),
                     Text(
-                      'Upload photos or videos',
+                      'Take or add photos and videos',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: AppColors.text,
@@ -937,6 +1097,25 @@ class _MediaEvidenceStep extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _DataRetryButton extends StatelessWidget {
+  const _DataRetryButton({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        onPressed: onPressed,
+        icon: const Icon(Icons.refresh_rounded),
+        label: Text(label),
+      ),
     );
   }
 }

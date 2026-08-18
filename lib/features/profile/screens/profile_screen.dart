@@ -3,8 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/theme.dart';
+import '../../../core/services/local_data_sync_service.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/local_data_status_card.dart';
+import '../../../core/widgets/logout_confirmation_dialog.dart';
 import '../../../core/widgets/section_header.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../election_report/providers/submission_provider.dart';
@@ -22,11 +25,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   void initState() {
     super.initState();
-    _profileFuture = _refreshProfile();
+    _profileFuture = Future.value();
   }
 
-  Future<void> _refreshProfile() {
-    return ref.read(authControllerProvider.notifier).refreshProfile();
+  Future<void> _refreshProfile() async {
+    await ref.read(localDataSyncServiceProvider).syncNow();
   }
 
   void _retryProfile() {
@@ -101,7 +104,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                         );
                       }
                       return IconButton(
-                        tooltip: 'Refresh profile',
+                        tooltip: 'Refresh local data',
                         onPressed: _retryProfile,
                         icon: const Icon(Icons.refresh_rounded),
                       );
@@ -129,15 +132,32 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   label: 'Cached submissions',
                   value: submissions.length.toString(),
                 ),
+                const SizedBox(height: 6),
+                AppButton(
+                  label: 'Update profile',
+                  icon: Icons.manage_accounts_rounded,
+                  secondary: true,
+                  onPressed: () => context.push('/profile/edit'),
+                ),
+                const SizedBox(height: 10),
+                AppButton(
+                  label: 'Change password',
+                  icon: Icons.lock_reset_rounded,
+                  secondary: true,
+                  onPressed: () => context.push('/profile/password'),
+                ),
               ],
             ),
           ),
+          const SizedBox(height: 16),
+          LocalDataStatusCard(lgaId: int.tryParse(user?.lgaId ?? '')),
           const SizedBox(height: 20),
           AppButton(
             label: 'Logout',
             icon: Icons.logout_rounded,
             secondary: true,
             onPressed: () async {
+              if (!await confirmLogout(context) || !context.mounted) return;
               await ref.read(authControllerProvider.notifier).logout();
               if (context.mounted) context.go('/login');
             },
@@ -195,7 +215,7 @@ class _ProfileError extends StatelessWidget {
           const SizedBox(width: 8),
           const Expanded(
             child: Text(
-              'Unable to fetch profile.',
+              'Unable to refresh some local data.',
               style: TextStyle(
                 color: AppColors.danger,
                 fontWeight: FontWeight.w700,

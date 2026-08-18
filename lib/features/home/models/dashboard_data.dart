@@ -1,3 +1,5 @@
+import '../../../core/utils/app_date_time.dart';
+
 class DashboardData {
   const DashboardData({
     required this.contributor,
@@ -37,6 +39,7 @@ class DashboardContributor {
     required this.state,
     required this.lga,
     required this.registrationArea,
+    required this.pollingUnit,
   });
 
   final String name;
@@ -46,6 +49,7 @@ class DashboardContributor {
   final String state;
   final String lga;
   final String registrationArea;
+  final String pollingUnit;
 
   factory DashboardContributor.fromJson(Map<String, dynamic> json) {
     return DashboardContributor(
@@ -56,8 +60,21 @@ class DashboardContributor {
       state: json['state']?.toString() ?? '',
       lga: json['lga']?.toString() ?? '',
       registrationArea: json['registration_area']?.toString() ?? '',
+      pollingUnit: _locationName(
+        json['polling_unit'] ?? json['polling_unit_name'],
+      ),
     );
   }
+}
+
+String _locationName(Object? value) {
+  if (value is Map) {
+    final name = value['name']?.toString() ?? '';
+    final code = value['pu_code']?.toString() ?? '';
+    if (code.isNotEmpty && name.isNotEmpty) return '$code - $name';
+    return name.isNotEmpty ? name : code;
+  }
+  return value?.toString() ?? '';
 }
 
 class DashboardStats {
@@ -76,9 +93,19 @@ class DashboardStats {
       totalSubmissions:
           int.tryParse(json['total_submissions']?.toString() ?? '') ?? 0,
       electionDataCount:
-          int.tryParse(json['election_data_count']?.toString() ?? '') ?? 0,
+          int.tryParse(
+            (json['election_result_count'] ?? json['election_data_count'])
+                    ?.toString() ??
+                '',
+          ) ??
+          0,
       incidentReportCount:
-          int.tryParse(json['incident_report_count']?.toString() ?? '') ?? 0,
+          int.tryParse(
+            (json['incident_count'] ?? json['incident_report_count'])
+                    ?.toString() ??
+                '',
+          ) ??
+          0,
     );
   }
 }
@@ -102,18 +129,40 @@ class DashboardSubmission {
   final String description;
   final DateTime? createdAt;
 
+  bool get isElectionResult {
+    final normalized = normalizedFormType;
+    return normalized == 'result' ||
+        normalized == 'election_data' ||
+        normalized == 'election_result' ||
+        (normalized.contains('election') && normalized.contains('result'));
+  }
+
+  bool get isIncidentReport {
+    final normalized = normalizedFormType;
+    return normalized == 'incident' ||
+        normalized == 'incident_report' ||
+        normalized == 'report';
+  }
+
+  String get normalizedFormType =>
+      formType.trim().toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), '_');
+
   factory DashboardSubmission.fromJson(Map<String, dynamic> json) {
     final election = json['election'];
     return DashboardSubmission(
       id: int.tryParse(json['id']?.toString() ?? '') ?? 0,
-      formType: json['form_type']?.toString() ?? '',
+      formType:
+          json['form_type']?.toString() ??
+          json['type']?.toString() ??
+          json['submission_type']?.toString() ??
+          '',
       resultSource: json['result_source']?.toString() ?? '',
       electionName: election is Map
           ? election['name']?.toString() ?? ''
           : json['election_name']?.toString() ?? '',
       category: json['category']?.toString() ?? '',
       description: json['description']?.toString() ?? '',
-      createdAt: DateTime.tryParse(json['created_at']?.toString() ?? ''),
+      createdAt: parseApiDateTime(json['created_at']),
     );
   }
 }

@@ -3,9 +3,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/theme.dart';
+import '../../../core/utils/app_date_time.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/empty_state.dart';
+import '../../../core/widgets/submission_status_badge.dart';
+import '../../election_report/models/offline_submission.dart';
+import '../../election_report/providers/submission_provider.dart';
 import '../models/incident_submission.dart';
 import '../providers/incident_submission_provider.dart';
 
@@ -15,32 +19,121 @@ class IncidentListScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final submissionsAsync = ref.watch(incidentSubmissionsProvider);
+    final localSubmissions = ref
+        .watch(submissionsProvider)
+        .where((item) => item.type == SubmissionType.incident)
+        .toList();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Incident')),
+      appBar: AppBar(title: const Text('Updates/Incidents')),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => context.go('/incident/new'),
         icon: const Icon(Icons.add_rounded),
-        label: const Text('New incident'),
+        label: const Text('New report'),
       ),
       body: RefreshIndicator(
         onRefresh: () async => ref.refresh(incidentSubmissionsProvider.future),
         child: submissionsAsync.when(
-          data: (submissions) => submissions.isEmpty
+          data: (submissions) => submissions.isEmpty && localSubmissions.isEmpty
               ? const _IncidentEmptyState()
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
-                  itemBuilder: (context, index) {
-                    return _IncidentSubmissionCard(submissions[index]);
-                  },
-                  separatorBuilder: (_, __) => const SizedBox(height: 12),
-                  itemCount: submissions.length,
+              : _IncidentList(
+                  localSubmissions: localSubmissions,
+                  submissions: submissions,
                 ),
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => _IncidentListError(
-            onRetry: () => ref.invalidate(incidentSubmissionsProvider),
+          loading: () => localSubmissions.isEmpty
+              ? const Center(child: CircularProgressIndicator())
+              : _IncidentList(
+                  localSubmissions: localSubmissions,
+                  submissions: const [],
+                ),
+          error: (error, _) => localSubmissions.isEmpty
+              ? _IncidentListError(
+                  onRetry: () => ref.invalidate(incidentSubmissionsProvider),
+                )
+              : _IncidentList(
+                  localSubmissions: localSubmissions,
+                  submissions: const [],
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class _IncidentList extends StatelessWidget {
+  const _IncidentList({
+    required this.localSubmissions,
+    required this.submissions,
+  });
+
+  final List<OfflineSubmission> localSubmissions;
+  final List<IncidentSubmission> submissions;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
+      children: [
+        ...localSubmissions.map(
+          (item) => Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: _LocalIncidentCard(item),
           ),
         ),
+        ...submissions.map(
+          (item) => Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: _IncidentSubmissionCard(item),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _LocalIncidentCard extends StatelessWidget {
+  const _LocalIncidentCard(this.item);
+
+  final OfflineSubmission item;
+
+  @override
+  Widget build(BuildContext context) {
+    final category =
+        item.payload['category']?.toString() ?? 'Updates/Incidents';
+    final election = item.payload['_election_name']?.toString() ?? 'Election';
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _titleCase(category),
+                  style: const TextStyle(
+                    color: AppColors.text,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+              SubmissionStatusBadge(item.status),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _titleCase(election),
+            style: const TextStyle(
+              color: AppColors.muted,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 10),
+          _InfoChip(
+            icon: Icons.schedule_rounded,
+            label: _formatDate(item.createdAt),
+          ),
+        ],
       ),
     );
   }
@@ -56,7 +149,7 @@ class _IncidentEmptyState extends StatelessWidget {
       children: const [
         EmptyState(
           icon: Icons.report_rounded,
-          title: 'No submitted incidents yet',
+          title: 'No submitted reports yet',
         ),
       ],
     );
@@ -83,7 +176,7 @@ class _IncidentListError extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               const Text(
-                'Unable to load submitted incidents',
+                'Unable to load submitted reports',
                 textAlign: TextAlign.center,
                 style: TextStyle(
                   color: AppColors.text,
@@ -124,7 +217,7 @@ class _IncidentSubmissionCard extends StatelessWidget {
         children: [
           Text(
             _titleCase(
-              item.category.isEmpty ? 'Incident Report' : item.category,
+              item.category.isEmpty ? 'Updates/Incidents' : item.category,
             ),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -163,15 +256,6 @@ class _IncidentSubmissionCard extends StatelessWidget {
               ),
             ],
           ),
-          if (item.description.trim().isNotEmpty) ...[
-            const SizedBox(height: 14),
-            Text(
-              item.description.trim(),
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(color: AppColors.text, height: 1.35),
-            ),
-          ],
         ],
       ),
     );
@@ -213,15 +297,12 @@ class _InfoChip extends StatelessWidget {
 }
 
 String _formatDate(DateTime value) {
-  final hour = value.hour % 12 == 0 ? 12 : value.hour % 12;
-  final minute = value.minute.toString().padLeft(2, '0');
-  final period = value.hour >= 12 ? 'PM' : 'AM';
-  return '${value.day}/${value.month}/${value.year} $hour:$minute $period';
+  return formatGmtPlusOne(value);
 }
 
 String _sourceLabel(String value) {
   final normalized = value.replaceAll('_', ' ').trim();
-  return normalized.isEmpty ? 'Incident source' : _titleCase(normalized);
+  return normalized.isEmpty ? 'Report source' : _titleCase(normalized);
 }
 
 String _titleCase(String value) {

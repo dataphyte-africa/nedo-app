@@ -5,10 +5,16 @@ import '../../../core/storage/shared_prefs_service.dart';
 import '../data/auth_repository.dart';
 import '../models/app_user.dart';
 
-final dioClientProvider = Provider((ref) => DioClient());
-final authRepositoryProvider = Provider(
-  (ref) => AuthRepository(ref.watch(dioClientProvider)),
+final Provider<DioClient> dioClientProvider = Provider<DioClient>(
+  (ref) => DioClient(
+    onUnauthorized: () =>
+        ref.read(authControllerProvider.notifier).expireSession(),
+  ),
 );
+final Provider<AuthRepository> authRepositoryProvider =
+    Provider<AuthRepository>(
+      (ref) => AuthRepository(ref.watch(dioClientProvider)),
+    );
 
 class AuthState {
   const AuthState({this.user, this.loading = false});
@@ -42,12 +48,54 @@ class AuthController extends StateNotifier<AuthState> {
     }
   }
 
-  Future<void> register(Map<String, dynamic> payload) async {
+  Future<String> forgotPassword(String email) async {
     state = state.copyWith(loading: true);
     try {
-      final result = await _repository.register(payload);
-      await SharedPrefsService.saveSession(result.token, result.user);
-      state = AuthState(user: result.user);
+      final message = await _repository.forgotPassword(email);
+      state = state.copyWith(loading: false);
+      return message;
+    } catch (_) {
+      state = state.copyWith(loading: false);
+      rethrow;
+    }
+  }
+
+  Future<String> resetPassword({
+    required String email,
+    required String otp,
+    required String password,
+    required String passwordConfirmation,
+  }) async {
+    state = state.copyWith(loading: true);
+    try {
+      final message = await _repository.resetPassword(
+        email: email,
+        otp: otp,
+        password: password,
+        passwordConfirmation: passwordConfirmation,
+      );
+      state = state.copyWith(loading: false);
+      return message;
+    } catch (_) {
+      state = state.copyWith(loading: false);
+      rethrow;
+    }
+  }
+
+  Future<String> updatePassword({
+    required String currentPassword,
+    required String password,
+    required String passwordConfirmation,
+  }) async {
+    state = state.copyWith(loading: true);
+    try {
+      final message = await _repository.updatePassword(
+        currentPassword: currentPassword,
+        password: password,
+        passwordConfirmation: passwordConfirmation,
+      );
+      state = state.copyWith(loading: false);
+      return message;
     } catch (_) {
       state = state.copyWith(loading: false);
       rethrow;
@@ -64,6 +112,22 @@ class AuthController extends StateNotifier<AuthState> {
     return user;
   }
 
+  Future<AppUser> updateProfile(Map<String, dynamic> payload) async {
+    state = state.copyWith(loading: true);
+    try {
+      final user = await _repository.updateProfile(payload);
+      final token = SharedPrefsService.token;
+      if (token != null) {
+        await SharedPrefsService.saveSession(token, user);
+      }
+      state = AuthState(user: user);
+      return user;
+    } catch (_) {
+      state = state.copyWith(loading: false);
+      rethrow;
+    }
+  }
+
   Future<void> logout() async {
     try {
       await _repository.logout();
@@ -73,10 +137,15 @@ class AuthController extends StateNotifier<AuthState> {
     await SharedPrefsService.clearSession();
     state = state.copyWith(clearUser: true);
   }
+
+  Future<void> expireSession() async {
+    if (!state.isLoggedIn && SharedPrefsService.token == null) return;
+    await SharedPrefsService.clearSession();
+    state = const AuthState();
+  }
 }
 
-final authControllerProvider = StateNotifierProvider<AuthController, AuthState>(
-  (ref) {
-    return AuthController(ref.watch(authRepositoryProvider));
-  },
-);
+final StateNotifierProvider<AuthController, AuthState> authControllerProvider =
+    StateNotifierProvider<AuthController, AuthState>((ref) {
+      return AuthController(ref.watch(authRepositoryProvider));
+    });
