@@ -7,6 +7,8 @@ import '../../../core/network/dio_client.dart';
 import '../../../core/storage/shared_prefs_service.dart';
 import '../models/offline_submission.dart';
 
+const updateIncidentSubmissionEndpoint = 'submissions/election-report';
+
 Map<String, dynamic> normalizeElectionResultNumbers(
   Map<String, dynamic> payload,
 ) {
@@ -95,7 +97,7 @@ class SubmissionRepository {
     final fields = Map<String, dynamic>.from(payload)
       ..removeWhere((key, _) => key.startsWith('_'));
     _logSubmit(
-      endpoint: '/submissions/report',
+      endpoint: updateIncidentSubmissionEndpoint,
       payload: fields,
       mediaPaths: mediaPaths,
       recordedAudioPath: recordedAudioPath,
@@ -118,10 +120,10 @@ class SubmissionRepository {
       );
     }
     final response = await _client.dio.post(
-      '/submissions/report',
+      updateIncidentSubmissionEndpoint,
       data: formData,
     );
-    _logSubmitResponse('/submissions/incident-report', response);
+    _logSubmitResponse(updateIncidentSubmissionEndpoint, response);
   }
 
   Future<void> submitOffline(OfflineSubmission submission) {

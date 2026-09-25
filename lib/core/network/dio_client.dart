@@ -8,12 +8,22 @@ import 'api_interceptor.dart';
 
 class DioClient {
   DioClient({String? baseUrl, Future<void> Function()? onUnauthorized})
-    : this._(baseUrl ?? configuredBaseUrl, onUnauthorized);
+    : this._(_normalizeBaseUrl(baseUrl ?? configuredBaseUrl), onUnauthorized);
 
   static const configuredBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://election.dataphyte.com/api/v1/',
+    defaultValue: 'https://election_staging.on-forge.com/api/v1',
   );
+
+  static bool get isStagingEnvironment {
+    final host = Uri.tryParse(configuredBaseUrl.trim())?.host.toLowerCase();
+    return host?.contains('staging') ?? false;
+  }
+
+  static String _normalizeBaseUrl(String value) {
+    final trimmed = value.trim();
+    return trimmed.endsWith('/') ? trimmed : '$trimmed/';
+  }
 
   DioClient._(String resolvedBaseUrl, Future<void> Function()? onUnauthorized)
     : _baseUrl = resolvedBaseUrl,

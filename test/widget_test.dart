@@ -2,16 +2,90 @@ import 'package:election_contributor/features/auth/models/app_user.dart';
 import 'package:election_contributor/features/home/models/dashboard_data.dart';
 import 'package:election_contributor/features/incident/models/incident_submission.dart';
 import 'package:election_contributor/features/incident/models/incident_category.dart';
+import 'package:election_contributor/features/incident/providers/incident_submission_provider.dart';
+import 'package:election_contributor/features/election_report/models/offline_submission.dart';
 import 'package:election_contributor/features/election_report/models/result_submission.dart';
 import 'package:election_contributor/features/election_report/data/submission_repository.dart';
 import 'dart:io';
 
+import 'package:election_contributor/core/network/dio_client.dart';
 import 'package:election_contributor/core/services/submission_location_service.dart';
 import 'package:election_contributor/core/utils/app_date_time.dart';
 import 'package:election_contributor/core/utils/file_comparison.dart';
+import 'package:election_contributor/core/widgets/environment_banner.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('DioClient uses the staging API v1 base URL', () {
+    expect(
+      DioClient.configuredBaseUrl,
+      'https://election_staging.on-forge.com/api/v1',
+    );
+    expect(
+      DioClient().dio.options.baseUrl,
+      'https://election_staging.on-forge.com/api/v1/',
+    );
+    expect(DioClient.isStagingEnvironment, isTrue);
+  });
+
+  testWidgets('Staging environment is shown at the top of the app', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: EnvironmentBanner(child: SizedBox())),
+    );
+
+    expect(find.text('STAGING'), findsOneWidget);
+  });
+
+  test('Update and incident reports use the election report endpoint', () {
+    expect(updateIncidentSubmissionEndpoint, 'submissions/election-report');
+  });
+
+  test('Election report form type only allows update or incident', () {
+    expect(
+      normalizeElectionReportFormType(electionUpdateFormType),
+      'election_update',
+    );
+    expect(
+      normalizeElectionReportFormType(electionIncidentFormType),
+      'election_incident',
+    );
+    expect(
+      normalizeElectionReportFormType('incident_report'),
+      'election_update',
+    );
+  });
+
+  test('Editing an offline submission preserves its error log', () {
+    final original = OfflineSubmission(
+      id: 'offline-1',
+      type: SubmissionType.incident,
+      payload: {'description': 'Original'},
+      mediaPaths: const ['/original.jpg'],
+      status: SubmissionStatus.failed,
+      createdAt: DateTime.utc(2026, 8, 20),
+      userId: '7',
+      errorMessage: 'Upload timed out',
+      failureHistory: const ['2026-08-20T10:00:00.000Z|Upload timed out'],
+    );
+
+    final edited = original.copyWithLocalEdits(
+      payload: {'description': 'Updated'},
+      mediaPaths: const ['/updated.jpg'],
+    );
+
+    expect(edited.id, original.id);
+    expect(edited.createdAt, original.createdAt);
+    expect(edited.payload['description'], 'Updated');
+    expect(edited.mediaPaths, ['/updated.jpg']);
+    expect(edited.status, SubmissionStatus.offline);
+    expect(edited.errorMessage, 'Upload timed out');
+    expect(edited.failureHistory, original.failureHistory);
+    expect(identical(edited.failureHistory, original.failureHistory), isFalse);
+  });
+
   test('Incident categories remove duplicate labels and values', () {
     final categories = deduplicateIncidentCategories(const [
       IncidentCategory(value: 'violence', label: 'Violence', type: 'report'),
@@ -82,14 +156,24 @@ void main() {
 
   test('DashboardStats parses current backend count keys', () {
     final stats = DashboardStats.fromJson({
+      'total_submissions': 17,
+      'election_result_count': 2,
+      'election_incident_count': 1,
+      'election_update_count': 14,
+    });
+
+    expect(stats.totalSubmissions, 17);
+    expect(stats.electionDataCount, 2);
+    expect(stats.incidentReportCount, 15);
+  });
+
+  test('DashboardStats supports the legacy combined incident count', () {
+    final stats = DashboardStats.fromJson({
       'total_submissions': 8,
       'election_result_count': 3,
       'incident_count': 5,
-      'election_update_count': 0,
     });
 
-    expect(stats.totalSubmissions, 8);
-    expect(stats.electionDataCount, 3);
     expect(stats.incidentReportCount, 5);
   });
 
@@ -117,6 +201,30 @@ void main() {
       isTrue,
     );
   });
+
+  test(
+    'DashboardSubmission displays backend form types as readable titles',
+    () {
+      expect(
+        DashboardSubmission.fromJson({
+          'form_type': 'election_update',
+        }).displayTitle,
+        'Election Update',
+      );
+      expect(
+        DashboardSubmission.fromJson({
+          'form_type': 'election_result',
+        }).displayTitle,
+        'Election Result',
+      );
+      expect(
+        DashboardSubmission.fromJson({
+          'form_type': 'election_incident',
+        }).displayTitle,
+        'Election Incident',
+      );
+    },
+  );
 
   test('SubmissionCoordinates creates API payload fields', () {
     const coordinates = SubmissionCoordinates(

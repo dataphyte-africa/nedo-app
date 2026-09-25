@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../core/services/local_data_sync_service.dart';
+import '../core/widgets/environment_banner.dart';
 import '../core/widgets/startup_permission_gate.dart';
 import '../core/widgets/offline_banner.dart';
 import '../features/auth/providers/auth_provider.dart';
@@ -30,7 +31,9 @@ class ElectionContributorApp extends ConsumerWidget {
       routerConfig: ref.watch(routerProvider),
       builder: (context, child) => StartupPermissionGate(
         navigatorKey: rootNavigatorKey,
-        child: OfflineBanner(child: child ?? const SizedBox.shrink()),
+        child: EnvironmentBanner(
+          child: OfflineBanner(child: child ?? const SizedBox.shrink()),
+        ),
       ),
     );
   }

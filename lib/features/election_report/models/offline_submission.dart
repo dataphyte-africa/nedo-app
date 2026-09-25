@@ -14,7 +14,8 @@ class OfflineSubmission extends HiveObject {
     required this.createdAt,
     this.userId,
     this.errorMessage,
-  });
+    List<String>? failureHistory,
+  }) : failureHistory = failureHistory ?? <String>[];
 
   final String id;
   final SubmissionType type;
@@ -24,6 +25,24 @@ class OfflineSubmission extends HiveObject {
   final DateTime createdAt;
   final String? userId;
   String? errorMessage;
+  final List<String> failureHistory;
+
+  OfflineSubmission copyWithLocalEdits({
+    required Map<String, dynamic> payload,
+    required List<String> mediaPaths,
+  }) {
+    return OfflineSubmission(
+      id: id,
+      type: type,
+      payload: payload,
+      mediaPaths: mediaPaths,
+      status: SubmissionStatus.offline,
+      createdAt: createdAt,
+      userId: userId,
+      errorMessage: errorMessage,
+      failureHistory: List<String>.from(failureHistory),
+    );
+  }
 }
 
 class OfflineSubmissionAdapter extends TypeAdapter<OfflineSubmission> {
@@ -41,6 +60,9 @@ class OfflineSubmissionAdapter extends TypeAdapter<OfflineSubmission> {
       createdAt: DateTime.fromMillisecondsSinceEpoch(reader.readInt()),
       errorMessage: reader.read() as String?,
       userId: reader.availableBytes > 0 ? reader.read() as String? : null,
+      failureHistory: reader.availableBytes > 0
+          ? List<String>.from(reader.readList())
+          : <String>[],
     );
   }
 
@@ -54,6 +76,7 @@ class OfflineSubmissionAdapter extends TypeAdapter<OfflineSubmission> {
       ..writeInt(obj.status.index)
       ..writeInt(obj.createdAt.millisecondsSinceEpoch)
       ..write(obj.errorMessage)
-      ..write(obj.userId);
+      ..write(obj.userId)
+      ..writeList(obj.failureHistory);
   }
 }

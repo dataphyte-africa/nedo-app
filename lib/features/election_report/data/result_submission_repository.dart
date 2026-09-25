@@ -15,8 +15,8 @@ class ResultSubmissionRepository {
   }) async {
     try {
       final response = await _client.dio.get(
-        '/submissions',
-        data: {'form_type': 'election_data', 'per_page': perPage},
+        'submissions',
+        queryParameters: {'form_type': 'election_result', 'per_page': perPage},
         options: Options(contentType: Headers.jsonContentType),
       );
       final items = _extractList(response.data)

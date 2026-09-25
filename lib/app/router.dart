@@ -13,6 +13,8 @@ import '../features/election_report/models/result_submission.dart';
 import '../features/election_report/screens/election_report_detail_screen.dart';
 import '../features/election_report/screens/election_report_list_screen.dart';
 import '../features/election_report/screens/election_report_screen.dart';
+import '../features/election_report/screens/offline_submission_detail_screen.dart';
+import '../features/election_report/models/offline_submission.dart';
 import '../features/home/screens/home_screen.dart';
 import '../features/incident/models/incident_submission.dart';
 import '../features/incident/screens/incident_detail_screen.dart';
@@ -68,7 +70,18 @@ final routerProvider = Provider<GoRouter>((ref) {
                 routes: [
                   GoRoute(
                     path: 'new',
-                    builder: (_, __) => const IncidentReportScreen(),
+                    builder: (_, state) => IncidentReportScreen(
+                      offlineSubmissionId: state.uri.queryParameters['edit'],
+                    ),
+                  ),
+                  GoRoute(
+                    path: 'offline/:id',
+                    builder: (_, state) => OfflineSubmissionDetailScreen(
+                      submissionId: state.pathParameters['id'] ?? '',
+                      fallbackSubmission: state.extra is OfflineSubmission
+                          ? state.extra as OfflineSubmission
+                          : null,
+                    ),
                   ),
                   GoRoute(
                     path: ':id',
@@ -90,7 +103,18 @@ final routerProvider = Provider<GoRouter>((ref) {
                 routes: [
                   GoRoute(
                     path: 'new',
-                    builder: (_, __) => const ElectionReportScreen(),
+                    builder: (_, state) => ElectionReportScreen(
+                      offlineSubmissionId: state.uri.queryParameters['edit'],
+                    ),
+                  ),
+                  GoRoute(
+                    path: 'offline/:id',
+                    builder: (_, state) => OfflineSubmissionDetailScreen(
+                      submissionId: state.pathParameters['id'] ?? '',
+                      fallbackSubmission: state.extra is OfflineSubmission
+                          ? state.extra as OfflineSubmission
+                          : null,
+                    ),
                   ),
                   GoRoute(
                     path: ':id',

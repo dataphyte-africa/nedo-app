@@ -89,26 +89,25 @@ class DashboardStats {
   final int incidentReportCount;
 
   factory DashboardStats.fromJson(Map<String, dynamic> json) {
+    final hasSeparateUpdateIncidentCounts =
+        json.containsKey('election_incident_count') ||
+        json.containsKey('election_update_count');
+    final incidentReportCount = hasSeparateUpdateIncidentCounts
+        ? _intValue(json['election_incident_count']) +
+              _intValue(json['election_update_count'])
+        : _intValue(json['incident_count'] ?? json['incident_report_count']);
+
     return DashboardStats(
-      totalSubmissions:
-          int.tryParse(json['total_submissions']?.toString() ?? '') ?? 0,
-      electionDataCount:
-          int.tryParse(
-            (json['election_result_count'] ?? json['election_data_count'])
-                    ?.toString() ??
-                '',
-          ) ??
-          0,
-      incidentReportCount:
-          int.tryParse(
-            (json['incident_count'] ?? json['incident_report_count'])
-                    ?.toString() ??
-                '',
-          ) ??
-          0,
+      totalSubmissions: _intValue(json['total_submissions']),
+      electionDataCount: _intValue(
+        json['election_result_count'] ?? json['election_data_count'],
+      ),
+      incidentReportCount: incidentReportCount,
     );
   }
 }
+
+int _intValue(Object? value) => int.tryParse(value?.toString() ?? '') ?? 0;
 
 class DashboardSubmission {
   const DashboardSubmission({
@@ -129,6 +128,16 @@ class DashboardSubmission {
   final String description;
   final DateTime? createdAt;
 
+  String get displayTitle => switch (normalizedFormType) {
+    'election_update' => 'Election Update',
+    'election_result' || 'election_data' || 'result' => 'Election Result',
+    'election_incident' => 'Election Incident',
+    'incident_report' => 'Incident Report',
+    'incident' => 'Incident',
+    'report' => 'Report',
+    _ => 'Submission',
+  };
+
   bool get isElectionResult {
     final normalized = normalizedFormType;
     return normalized == 'result' ||
@@ -139,7 +148,8 @@ class DashboardSubmission {
 
   bool get isIncidentReport {
     final normalized = normalizedFormType;
-    return normalized == 'incident' ||
+    return normalized == 'election_incident' ||
+        normalized == 'incident' ||
         normalized == 'incident_report' ||
         normalized == 'report';
   }

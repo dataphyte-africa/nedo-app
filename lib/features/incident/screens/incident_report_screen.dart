@@ -35,7 +35,9 @@ import '../providers/incident_category_provider.dart';
 import '../providers/incident_submission_provider.dart';
 
 class IncidentReportScreen extends ConsumerStatefulWidget {
-  const IncidentReportScreen({super.key});
+  const IncidentReportScreen({super.key, this.offlineSubmissionId});
+
+  final String? offlineSubmissionId;
 
   @override
   ConsumerState<IncidentReportScreen> createState() =>
@@ -59,6 +61,9 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
   bool loading = false;
   bool recordingAudio = false;
   bool _suppressDraftWrites = false;
+  String reportType = electionUpdateFormType;
+
+  bool get _isEditingOffline => widget.offlineSubmissionId != null;
 
   bool get _hasValidCategory {
     final selected = category;
@@ -100,6 +105,9 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
   }
 
   String get _draftKey {
+    if (_isEditingOffline) {
+      return 'incident_report_edit_${widget.offlineSubmissionId}';
+    }
     final userId = ref.read(authControllerProvider).user?.id;
     return 'incident_report_${userId ?? 'anonymous'}';
   }
@@ -107,31 +115,63 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
   @override
   void initState() {
     super.initState();
-    final draft = HiveService.drafts.get(_draftKey);
-    if (draft != null) {
-      election = draft['election'] as String?;
-      locationType = draft['locationType'] as String? ?? locationType;
-      location = draft['location'] as String?;
-      category = draft['category'] as String?;
-      incidentTime.text = draft['incidentTime']?.toString() ?? '';
-      description.text = draft['description']?.toString() ?? '';
-      media.addAll(List<String>.from(draft['media'] as List? ?? const []));
-      final savedAudioPath = draft['audioPath']?.toString();
-      audioPath =
-          savedAudioPath != null &&
-              savedAudioPath.isNotEmpty &&
-              File(savedAudioPath).existsSync()
-          ? savedAudioPath
-          : null;
-      if (savedAudioPath != null &&
-          savedAudioPath.isNotEmpty &&
-          audioPath == null) {
-        draft['audioPath'] = null;
-        HiveService.drafts.put(_draftKey, draft);
-      }
-    }
+    _restore();
     incidentTime.addListener(_onFieldChanged);
     description.addListener(_onFieldChanged);
+  }
+
+  void _restore() {
+    final draft = HiveService.drafts.get(_draftKey);
+    if (draft != null) {
+      _restoreValues(draft);
+      return;
+    }
+
+    final submissionId = widget.offlineSubmissionId;
+    if (submissionId == null) return;
+    final submission = HiveService.submissions.get(submissionId);
+    if (submission == null || submission.type != SubmissionType.incident) {
+      return;
+    }
+    final payload = submission.payload;
+    _restoreValues({
+      'election': payload['_election_name'],
+      'locationType':
+          payload['result_source']?.toString() == 'registration_area'
+          ? 'Registration Area'
+          : 'Polling Unit',
+      'reportType': payload['form_type'],
+      'location': payload['_location_name'],
+      'category': payload['category'],
+      'incidentTime': payload['incidence_time'],
+      'description': payload['description'],
+      'media': submission.mediaPaths,
+      'audioPath': payload['_recorded_audio_path'],
+    });
+  }
+
+  void _restoreValues(Map<dynamic, dynamic> draft) {
+    election = draft['election'] as String?;
+    locationType = draft['locationType'] as String? ?? locationType;
+    reportType = normalizeElectionReportFormType(draft['reportType']);
+    location = draft['location'] as String?;
+    category = draft['category'] as String?;
+    incidentTime.text = draft['incidentTime']?.toString() ?? '';
+    description.text = draft['description']?.toString() ?? '';
+    media.addAll(List<String>.from(draft['media'] as List? ?? const []));
+    final savedAudioPath = draft['audioPath']?.toString();
+    audioPath =
+        savedAudioPath != null &&
+            savedAudioPath.isNotEmpty &&
+            File(savedAudioPath).existsSync()
+        ? savedAudioPath
+        : null;
+    if (savedAudioPath != null &&
+        savedAudioPath.isNotEmpty &&
+        audioPath == null) {
+      draft['audioPath'] = null;
+      HiveService.drafts.put(_draftKey, draft);
+    }
   }
 
   @override
@@ -157,6 +197,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     HiveService.drafts.put(_draftKey, {
       'election': election,
       'locationType': locationType,
+      'reportType': reportType,
       'location': location,
       'category': category,
       'incidentTime': incidentTime.text,
@@ -194,6 +235,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
       if (registrationAreaId != null)
         'registration_area_id': registrationAreaId,
       'category': _apiKey(category ?? ''),
+      'form_type': normalizeElectionReportFormType(reportType),
       'description': description.text,
       'incidence_time': incidentTime.text,
       if (election != null) '_election_name': election,
@@ -227,6 +269,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     setState(() {
       currentStep = 0;
       election = null;
+      reportType = electionUpdateFormType;
       locationType = 'Polling Unit';
       location = null;
       category = null;
@@ -375,7 +418,10 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
       );
       return;
     }
-    if (!await confirmSubmission(context, submissionName: 'report')) return;
+    if (!_isEditingOffline &&
+        !await confirmSubmission(context, submissionName: 'report')) {
+      return;
+    }
     if (!mounted) return;
     setState(() => loading = true);
     final lgaId = int.tryParse(
@@ -430,6 +476,29 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
       }
       return;
     }
+    if (_isEditingOffline) {
+      try {
+        await ref
+            .read(submissionsProvider.notifier)
+            .updateOffline(
+              id: widget.offlineSubmissionId!,
+              payload: payload,
+              mediaPaths: List.of(media),
+            );
+        await HiveService.drafts.delete(_draftKey);
+        if (mounted) {
+          AppToast.success(context, 'Saved changes locally.');
+          context.pop();
+        }
+      } catch (error) {
+        if (mounted) {
+          await showSubmissionErrorDialog(context, errorMessage(error));
+        }
+      } finally {
+        if (mounted) setState(() => loading = false);
+      }
+      return;
+    }
     final user = ref.read(authControllerProvider).user;
     final submission = OfflineSubmission(
       id: 'incident-${DateTime.now().microsecondsSinceEpoch}',
@@ -444,7 +513,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
       await ref
           .read(submissionRepositoryProvider)
           .submitIncident(submission.payload, submission.mediaPaths);
-      ref.invalidate(incidentSubmissionsProvider);
+      ref.invalidate(incidentSubmissionsProvider(reportType));
       ref.invalidate(dashboardProvider);
       if (mounted) {
         AppToast.success(context, 'Report submitted.');
@@ -534,7 +603,11 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
         ? pollingUnitNames
         : registrationAreaNames;
     return Scaffold(
-      appBar: AppBar(title: const Text('Updates/Incidents')),
+      appBar: AppBar(
+        title: Text(
+          _isEditingOffline ? 'Edit saved report' : 'Updates/Incidents',
+        ),
+      ),
       body: Form(
         key: formKey,
         onChanged: _saveDraft,
@@ -554,6 +627,14 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
                       const SizedBox(height: 22),
                       const SectionHeader('Report details'),
                       const SizedBox(height: 12),
+                      _ReportTypeSelector(
+                        value: reportType,
+                        onChanged: (value) => setState(() {
+                          reportType = value;
+                          _saveDraft();
+                        }),
+                      ),
+                      const SizedBox(height: 14),
                       AppDropdown(
                         label: electionsAsync.isLoading
                             ? 'Loading elections'
@@ -747,9 +828,15 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
                     ],
                     Expanded(
                       child: AppButton(
-                        label: currentStep == 3 ? 'Submit report' : 'Next',
+                        label: currentStep == 3
+                            ? _isEditingOffline
+                                  ? 'Save changes locally'
+                                  : 'Submit report'
+                            : 'Next',
                         icon: currentStep == 3
-                            ? Icons.cloud_upload_rounded
+                            ? _isEditingOffline
+                                  ? Icons.save_rounded
+                                  : Icons.cloud_upload_rounded
                             : Icons.arrow_forward_rounded,
                         loading: loading,
                         onPressed: loading
@@ -805,6 +892,68 @@ class _DraftNotice extends StatelessWidget {
           fontWeight: FontWeight.w600,
           height: 1.35,
         ),
+      ),
+    );
+  }
+}
+
+class _ReportTypeSelector extends StatelessWidget {
+  const _ReportTypeSelector({required this.value, required this.onChanged});
+
+  final String value;
+  final ValueChanged<String> onChanged;
+
+  static const _options = [
+    (label: 'Update', value: electionUpdateFormType),
+    (label: 'Incident', value: electionIncidentFormType),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return AppCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Report type',
+            style: TextStyle(
+              color: AppColors.text,
+              fontWeight: FontWeight.w800,
+              fontSize: 15,
+            ),
+          ),
+          const SizedBox(height: 8),
+          for (final option in _options)
+            InkWell(
+              onTap: () => onChanged(option.value),
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  children: [
+                    Icon(
+                      option.value == value
+                          ? Icons.radio_button_checked_rounded
+                          : Icons.radio_button_unchecked_rounded,
+                      color: option.value == value
+                          ? AppColors.primary
+                          : AppColors.muted,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        option.label,
+                        style: const TextStyle(
+                          color: AppColors.text,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

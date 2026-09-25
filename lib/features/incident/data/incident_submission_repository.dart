@@ -11,26 +11,29 @@ class IncidentSubmissionRepository {
 
   Future<List<IncidentSubmission>> submissions({
     required String userId,
+    required String formType,
     int perPage = 20,
   }) async {
     try {
       final response = await _client.dio.get(
-        '/submissions',
-        data: {'form_type': 'incident_report', 'per_page': perPage},
+        'submissions',
+        queryParameters: {'form_type': formType, 'per_page': perPage},
         options: Options(contentType: Headers.jsonContentType),
       );
       final items = _extractList(response.data)
           .whereType<Map>()
           .map((item) => Map<String, dynamic>.from(item))
           .toList();
-      await HiveService.saveUserList('report_list', userId, items);
+      await HiveService.saveUserList(_cacheKey(formType), userId, items);
       return _parse(items);
     } on DioException {
-      final cached = HiveService.userList('report_list', userId);
+      final cached = HiveService.userList(_cacheKey(formType), userId);
       if (cached != null) return _parse(cached);
       rethrow;
     }
   }
+
+  String _cacheKey(String formType) => 'report_list_$formType';
 
   List<IncidentSubmission> _parse(List<Map<String, dynamic>> items) =>
       items.map(IncidentSubmission.fromJson).toList();

@@ -412,11 +412,7 @@ class _DashboardSubmissionCard extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        isResult
-                            ? 'Result'
-                            : isReport
-                            ? 'Updates/Incidents'
-                            : 'Submission',
+                        item.displayTitle,
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),
                     ),

@@ -29,7 +29,9 @@ import '../providers/party_provider.dart';
 import '../providers/submission_provider.dart';
 
 class ElectionReportScreen extends ConsumerStatefulWidget {
-  const ElectionReportScreen({super.key});
+  const ElectionReportScreen({super.key, this.offlineSubmissionId});
+
+  final String? offlineSubmissionId;
 
   @override
   ConsumerState<ElectionReportScreen> createState() =>
@@ -51,6 +53,8 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
   bool loading = false;
   bool partySyncScheduled = false;
   final confirmedDiscrepancies = <String>{};
+
+  bool get _isEditingOffline => widget.offlineSubmissionId != null;
 
   bool get _canSubmit =>
       election != null &&
@@ -295,6 +299,9 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
   }
 
   String get _draftKey {
+    if (_isEditingOffline) {
+      return 'election_report_edit_${widget.offlineSubmissionId}';
+    }
     final userId = ref.read(authControllerProvider).user?.id;
     return 'election_report_${userId ?? 'anonymous'}';
   }
@@ -370,9 +377,35 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
 
   void _restore() {
     final draft = HiveService.drafts.get(_draftKey);
-    if (draft == null) {
+    if (draft != null) {
+      _restoreValues(draft);
       return;
     }
+
+    final submissionId = widget.offlineSubmissionId;
+    if (submissionId == null) return;
+    final submission = HiveService.submissions.get(submissionId);
+    if (submission == null ||
+        submission.type != SubmissionType.electionReport) {
+      return;
+    }
+    final payload = submission.payload;
+    _restoreValues({
+      'election': payload['_election_name'],
+      'source': payload['result_source']?.toString() == 'registration_area'
+          ? 'Registration Area'
+          : 'Polling Unit',
+      'unitOrArea': payload['_location_name'],
+      'registered': payload['registered_voters'],
+      'accredited': payload['accredited_voters'],
+      'valid': payload['valid_votes'],
+      'rejected': payload['rejected_votes'],
+      'images': submission.mediaPaths,
+      'parties': payload['party_votes'],
+    });
+  }
+
+  void _restoreValues(Map<dynamic, dynamic> draft) {
     election = draft['election'] as String?;
     source = draft['source'] as String? ?? source;
     unitOrArea = draft['unitOrArea'] as String?;
@@ -541,7 +574,10 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
       return;
     }
     if (!mounted) return;
-    if (!await confirmSubmission(context, submissionName: 'result')) return;
+    if (!_isEditingOffline &&
+        !await confirmSubmission(context, submissionName: 'result')) {
+      return;
+    }
     if (!mounted) return;
     final lgaId = int.tryParse(
       ref.read(authControllerProvider).user?.lgaId ?? '',
@@ -593,6 +629,29 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
       if (mounted) {
         setState(() => loading = false);
         await showSubmissionErrorDialog(context, errorMessage(error));
+      }
+      return;
+    }
+    if (_isEditingOffline) {
+      try {
+        await ref
+            .read(submissionsProvider.notifier)
+            .updateOffline(
+              id: widget.offlineSubmissionId!,
+              payload: payload,
+              mediaPaths: List.of(images),
+            );
+        await HiveService.drafts.delete(_draftKey);
+        if (mounted) {
+          AppToast.success(context, 'Saved changes locally.');
+          context.pop();
+        }
+      } catch (error) {
+        if (mounted) {
+          await showSubmissionErrorDialog(context, errorMessage(error));
+        }
+      } finally {
+        if (mounted) setState(() => loading = false);
       }
       return;
     }
@@ -672,7 +731,9 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
     final partyOptions = partyOptionsAsync.valueOrNull ?? const <Party>[];
     _syncPartiesFromOptions(partyOptions);
     return Scaffold(
-      appBar: AppBar(title: const Text('Result')),
+      appBar: AppBar(
+        title: Text(_isEditingOffline ? 'Edit saved result' : 'Result'),
+      ),
       body: Form(
         key: formKey,
         onChanged: _saveDraft,
@@ -932,9 +993,15 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
                     ],
                     Expanded(
                       child: AppButton(
-                        label: currentStep == 3 ? 'Submit result' : 'Next',
+                        label: currentStep == 3
+                            ? _isEditingOffline
+                                  ? 'Save changes locally'
+                                  : 'Submit result'
+                            : 'Next',
                         icon: currentStep == 3
-                            ? Icons.cloud_upload_rounded
+                            ? _isEditingOffline
+                                  ? Icons.save_rounded
+                                  : Icons.cloud_upload_rounded
                             : Icons.arrow_forward_rounded,
                         loading: loading,
                         onPressed: loading

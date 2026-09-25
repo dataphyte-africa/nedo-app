@@ -100,6 +100,8 @@ class _LocalResultCard extends StatelessWidget {
     final election =
         item.payload['_election_name']?.toString() ?? 'Election result';
     return AppCard(
+      onTap: () =>
+          context.push('/election-report/offline/${item.id}', extra: item),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

@@ -64,7 +64,10 @@ class SyncService {
         if (submission.type == SubmissionType.electionReport) {
           _ref.invalidate(resultSubmissionsProvider);
         } else {
-          _ref.invalidate(incidentSubmissionsProvider);
+          final formType =
+              submission.payload['form_type']?.toString() ??
+              electionUpdateFormType;
+          _ref.invalidate(incidentSubmissionsProvider(formType));
         }
       } catch (error) {
         hadFailure = true;

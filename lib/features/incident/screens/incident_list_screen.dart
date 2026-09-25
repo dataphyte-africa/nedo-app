@@ -13,48 +13,115 @@ import '../../election_report/providers/submission_provider.dart';
 import '../models/incident_submission.dart';
 import '../providers/incident_submission_provider.dart';
 
-class IncidentListScreen extends ConsumerWidget {
+class IncidentListScreen extends ConsumerStatefulWidget {
   const IncidentListScreen({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final submissionsAsync = ref.watch(incidentSubmissionsProvider);
-    final localSubmissions = ref
-        .watch(submissionsProvider)
-        .where((item) => item.type == SubmissionType.incident)
-        .toList();
+  ConsumerState<IncidentListScreen> createState() => _IncidentListScreenState();
+}
 
+class _IncidentListScreenState extends ConsumerState<IncidentListScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabController;
+
+  static const _tabs = [
+    _IncidentListTab(label: 'Update', formType: electionUpdateFormType),
+    _IncidentListTab(label: 'Incident', formType: electionIncidentFormType),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _tabController = TabController(length: _tabs.length, vsync: this);
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Updates/Incidents')),
+      appBar: AppBar(
+        title: const Text('Updates/Incidents'),
+        bottom: TabBar(
+          controller: _tabController,
+          labelColor: AppColors.primary,
+          unselectedLabelColor: AppColors.muted,
+          indicatorColor: AppColors.primary,
+          indicatorWeight: 3,
+          labelStyle: const TextStyle(fontWeight: FontWeight.w800),
+          tabs: _tabs.map((tab) => Tab(text: tab.label)).toList(),
+        ),
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => context.go('/incident/new'),
         icon: const Icon(Icons.add_rounded),
         label: const Text('New report'),
       ),
-      body: RefreshIndicator(
-        onRefresh: () async => ref.refresh(incidentSubmissionsProvider.future),
-        child: submissionsAsync.when(
-          data: (submissions) => submissions.isEmpty && localSubmissions.isEmpty
-              ? const _IncidentEmptyState()
-              : _IncidentList(
-                  localSubmissions: localSubmissions,
-                  submissions: submissions,
-                ),
-          loading: () => localSubmissions.isEmpty
-              ? const Center(child: CircularProgressIndicator())
-              : _IncidentList(
-                  localSubmissions: localSubmissions,
-                  submissions: const [],
-                ),
-          error: (error, _) => localSubmissions.isEmpty
-              ? _IncidentListError(
-                  onRetry: () => ref.invalidate(incidentSubmissionsProvider),
-                )
-              : _IncidentList(
-                  localSubmissions: localSubmissions,
-                  submissions: const [],
-                ),
-        ),
+      body: TabBarView(
+        controller: _tabController,
+        children: _tabs
+            .map((tab) => _IncidentTabBody(formType: tab.formType))
+            .toList(),
+      ),
+    );
+  }
+}
+
+class _IncidentListTab {
+  const _IncidentListTab({required this.label, required this.formType});
+
+  final String label;
+  final String formType;
+}
+
+class _IncidentTabBody extends ConsumerWidget {
+  const _IncidentTabBody({required this.formType});
+
+  final String formType;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final submissionsAsync = ref.watch(incidentSubmissionsProvider(formType));
+    final localSubmissions = ref
+        .watch(submissionsProvider)
+        .where(
+          (item) =>
+              item.type == SubmissionType.incident &&
+              (item.payload['form_type']?.toString() ??
+                      electionUpdateFormType) ==
+                  formType,
+        )
+        .toList();
+
+    return RefreshIndicator(
+      onRefresh: () async =>
+          ref.refresh(incidentSubmissionsProvider(formType).future),
+      child: submissionsAsync.when(
+        data: (submissions) => submissions.isEmpty && localSubmissions.isEmpty
+            ? const _IncidentEmptyState()
+            : _IncidentList(
+                localSubmissions: localSubmissions,
+                submissions: submissions,
+              ),
+        loading: () => localSubmissions.isEmpty
+            ? const Center(child: CircularProgressIndicator())
+            : _IncidentList(
+                localSubmissions: localSubmissions,
+                submissions: const [],
+              ),
+        error: (error, _) => localSubmissions.isEmpty
+            ? _IncidentListError(
+                onRetry: () =>
+                    ref.invalidate(incidentSubmissionsProvider(formType)),
+              )
+            : _IncidentList(
+                localSubmissions: localSubmissions,
+                submissions: const [],
+              ),
       ),
     );
   }
@@ -102,6 +169,7 @@ class _LocalIncidentCard extends StatelessWidget {
         item.payload['category']?.toString() ?? 'Updates/Incidents';
     final election = item.payload['_election_name']?.toString() ?? 'Election';
     return AppCard(
+      onTap: () => context.push('/incident/offline/${item.id}', extra: item),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -207,7 +275,6 @@ class _IncidentSubmissionCard extends StatelessWidget {
   const _IncidentSubmissionCard(this.item);
 
   final IncidentSubmission item;
-
   @override
   Widget build(BuildContext context) {
     return AppCard(

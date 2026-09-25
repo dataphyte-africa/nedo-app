@@ -2,6 +2,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/storage/hive_service.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../home/providers/dashboard_provider.dart';
+import '../../incident/providers/incident_submission_provider.dart';
 import '../data/result_submission_repository.dart';
 import '../data/submission_repository.dart';
 import '../models/offline_submission.dart';
@@ -45,13 +47,59 @@ class SubmissionsController extends StateNotifier<List<OfflineSubmission>> {
     refresh();
   }
 
+  Future<void> updateOffline({
+    required String id,
+    required Map<String, dynamic> payload,
+    required List<String> mediaPaths,
+  }) async {
+    final submission = HiveService.submissions.get(id);
+    if (submission == null) {
+      throw StateError('This offline submission is no longer available.');
+    }
+    if (submission.status == SubmissionStatus.syncing) {
+      throw StateError('This submission is currently syncing.');
+    }
+    await HiveService.submissions.put(
+      id,
+      submission.copyWithLocalEdits(payload: payload, mediaPaths: mediaPaths),
+    );
+    refresh();
+  }
+
   Future<void> mark(String id, SubmissionStatus status, {String? error}) async {
     final submission = HiveService.submissions.get(id);
     if (submission == null) return;
     submission.status = status;
     submission.errorMessage = error;
+    if (status == SubmissionStatus.failed && error != null) {
+      submission.failureHistory.add(
+        '${DateTime.now().toIso8601String()}|$error',
+      );
+    }
     await submission.save();
     refresh();
+  }
+
+  Future<void> retry(String id) async {
+    final submission = HiveService.submissions.get(id);
+    if (submission == null) return;
+    await mark(id, SubmissionStatus.syncing);
+    try {
+      await _ref.read(submissionRepositoryProvider).submitOffline(submission);
+      await delete(id);
+      _ref.invalidate(dashboardProvider);
+      if (submission.type == SubmissionType.electionReport) {
+        _ref.invalidate(resultSubmissionsProvider);
+      } else {
+        final formType =
+            submission.payload['form_type']?.toString() ??
+            electionUpdateFormType;
+        _ref.invalidate(incidentSubmissionsProvider(formType));
+      }
+    } catch (error) {
+      await mark(id, SubmissionStatus.failed, error: error.toString());
+      rethrow;
+    }
   }
 
   Future<void> delete(String id) async {
