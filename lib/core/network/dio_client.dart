@@ -12,7 +12,7 @@ class DioClient {
 
   static const configuredBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://election_staging.on-forge.com/api/v1',
+    defaultValue: 'https://election.dataphyte.com/api/v1',
   );
 
   static bool get isStagingEnvironment {

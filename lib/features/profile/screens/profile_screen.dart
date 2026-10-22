@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../app/theme.dart';
 import '../../../core/services/local_data_sync_service.dart';
+import '../../../core/widgets/account_deletion_confirmation_dialog.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/local_data_status_card.dart';
@@ -159,6 +160,20 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             onPressed: () async {
               if (!await confirmLogout(context) || !context.mounted) return;
               await ref.read(authControllerProvider.notifier).logout();
+              if (context.mounted) context.go('/login');
+            },
+          ),
+          const SizedBox(height: 12),
+          AppButton(
+            label: 'Delete account',
+            icon: Icons.delete_forever_rounded,
+            secondary: true,
+            destructive: true,
+            onPressed: () async {
+              if (!await confirmAccountDeletion(context) || !context.mounted) {
+                return;
+              }
+              await ref.read(authControllerProvider.notifier).deleteAccount();
               if (context.mounted) context.go('/login');
             },
           ),

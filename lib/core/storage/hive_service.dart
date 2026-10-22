@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:hive/hive.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../models/location_option.dart';
 import '../models/polling_unit.dart';
@@ -32,6 +35,38 @@ class HiveService {
       Hive.box<Map>(electionDataCacheBoxName);
   static Box<OfflineSubmission> get submissions =>
       Hive.box<OfflineSubmission>(submissionsBoxName);
+
+  static Future<void> clearAllLocalData() async {
+    for (final box in <Box<dynamic>>[
+      drafts,
+      locationCache,
+      electionDataCache,
+      submissions,
+    ]) {
+      try {
+        await box.clear();
+      } catch (_) {
+        // Continue clearing the remaining user data if one store is unavailable.
+      }
+    }
+
+    try {
+      final documents = await getApplicationDocumentsDirectory();
+      final uploads = Directory('${documents.path}/media_uploads');
+      if (await uploads.exists()) {
+        await uploads.delete(recursive: true);
+      }
+      await for (final entity in documents.list()) {
+        if (entity is! File) continue;
+        final name = entity.uri.pathSegments.last;
+        if (name.startsWith('incident_audio_') && name.endsWith('.m4a')) {
+          await entity.delete();
+        }
+      }
+    } catch (_) {
+      // Session removal must continue even when an app-owned media file is busy.
+    }
+  }
 
   static String _registrationAreasKey(int lgaId) =>
       'registration_areas_lga_$lgaId';

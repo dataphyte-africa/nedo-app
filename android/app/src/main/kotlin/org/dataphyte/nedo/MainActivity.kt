@@ -1,4 +1,4 @@
-package com.example.election_contributor
+package org.dataphyte.nedo
 
 import io.flutter.embedding.android.FlutterFragmentActivity
 

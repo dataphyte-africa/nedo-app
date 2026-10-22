@@ -73,9 +73,10 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
         const <IncidentCategory>[];
     return options.any(
       (option) =>
-          option.value == selected ||
-          option.label == selected ||
-          option.value == _apiKey(selected),
+          option.type == reportType &&
+          (option.value == selected ||
+              option.label == selected ||
+              option.value == _apiKey(selected)),
     );
   }
 
@@ -577,7 +578,9 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
         .toList();
     final categoriesAsync = ref.watch(incidentCategoriesProvider);
     final categoryOptions =
-        categoriesAsync.valueOrNull ?? const <IncidentCategory>[];
+        (categoriesAsync.valueOrNull ?? const <IncidentCategory>[])
+            .where((category) => category.type == reportType)
+            .toList();
     final categoryLabels = categoryOptions
         .map((category) => category.label)
         .toList();
@@ -631,6 +634,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
                         value: reportType,
                         onChanged: (value) => setState(() {
                           reportType = value;
+                          category = null;
                           _saveDraft();
                         }),
                       ),

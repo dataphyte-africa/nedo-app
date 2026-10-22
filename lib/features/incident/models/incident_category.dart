@@ -24,9 +24,10 @@ class IncidentCategory {
   }
 }
 
-/// Removes repeated API categories while preserving the server's first entry
-/// and original ordering. Labels are compared case-insensitively so variants
-/// such as `Others` and ` others ` are treated as the same dropdown option.
+/// Removes repeated API categories within each report type while preserving
+/// the server's first entry and original ordering. Labels are compared
+/// case-insensitively so variants such as `Others` and ` others ` are treated
+/// as the same dropdown option for that report type.
 List<IncidentCategory> deduplicateIncidentCategories(
   Iterable<IncidentCategory> categories,
 ) {
@@ -35,11 +36,14 @@ List<IncidentCategory> deduplicateIncidentCategories(
   final uniqueCategories = <IncidentCategory>[];
 
   for (final category in categories) {
-    final valueKey = category.value.trim().toLowerCase();
-    final labelKey = category.label.trim().toLowerCase();
-    if (valueKey.isEmpty || labelKey.isEmpty) {
+    final typeKey = category.type.trim().toLowerCase();
+    final normalizedValue = category.value.trim().toLowerCase();
+    final normalizedLabel = category.label.trim().toLowerCase();
+    if (normalizedValue.isEmpty || normalizedLabel.isEmpty) {
       continue;
     }
+    final valueKey = '$typeKey:$normalizedValue';
+    final labelKey = '$typeKey:$normalizedLabel';
     if (seenValues.contains(valueKey) || seenLabels.contains(labelKey)) {
       continue;
     }

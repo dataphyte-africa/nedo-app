@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/dio_client.dart';
+import '../../../core/storage/hive_service.dart';
 import '../../../core/storage/shared_prefs_service.dart';
 import '../data/auth_repository.dart';
 import '../models/app_user.dart';
@@ -136,6 +139,26 @@ class AuthController extends StateNotifier<AuthState> {
     }
     await SharedPrefsService.clearSession();
     state = state.copyWith(clearUser: true);
+  }
+
+  Future<void> deleteAccount() async {
+    final token = SharedPrefsService.token;
+    if (token != null) {
+      unawaited(
+        _repository.deleteAccount(token: token).catchError((Object _) {
+          // Account deletion continues on the server independently of logout.
+        }),
+      );
+    }
+
+    try {
+      await HiveService.clearAllLocalData();
+    } catch (_) {
+      // Always remove the session and return to login, even if a local cache
+      // cannot be cleared because it is already closed or unavailable.
+    }
+    await SharedPrefsService.clearSession();
+    state = const AuthState();
   }
 
   Future<void> expireSession() async {

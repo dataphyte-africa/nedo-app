@@ -1,7 +1,9 @@
 import 'package:election_contributor/features/auth/models/app_user.dart';
+import 'package:election_contributor/features/auth/data/auth_repository.dart';
 import 'package:election_contributor/features/home/models/dashboard_data.dart';
 import 'package:election_contributor/features/incident/models/incident_submission.dart';
 import 'package:election_contributor/features/incident/models/incident_category.dart';
+import 'package:election_contributor/features/incident/data/incident_category_repository.dart';
 import 'package:election_contributor/features/incident/providers/incident_submission_provider.dart';
 import 'package:election_contributor/features/election_report/models/offline_submission.dart';
 import 'package:election_contributor/features/election_report/models/result_submission.dart';
@@ -17,30 +19,38 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('DioClient uses the staging API v1 base URL', () {
+  test('DioClient uses the production API v1 base URL', () {
     expect(
       DioClient.configuredBaseUrl,
-      'https://election_staging.on-forge.com/api/v1',
+      'https://election.dataphyte.com/api/v1',
     );
     expect(
       DioClient().dio.options.baseUrl,
-      'https://election_staging.on-forge.com/api/v1/',
+      'https://election.dataphyte.com/api/v1/',
     );
-    expect(DioClient.isStagingEnvironment, isTrue);
+    expect(DioClient.isStagingEnvironment, isFalse);
   });
 
-  testWidgets('Staging environment is shown at the top of the app', (
+  test('Account deletion uses the agreed API endpoint', () {
+    expect(accountDeletionEndpoint, '/account-deletion');
+  });
+
+  testWidgets('Staging environment banner is hidden in production', (
     tester,
   ) async {
     await tester.pumpWidget(
       const MaterialApp(home: EnvironmentBanner(child: SizedBox())),
     );
 
-    expect(find.text('STAGING'), findsOneWidget);
+    expect(find.text('STAGING'), findsNothing);
   });
 
   test('Update and incident reports use the election report endpoint', () {
     expect(updateIncidentSubmissionEndpoint, 'submissions/election-report');
+  });
+
+  test('Report categories use the election report categories endpoint', () {
+    expect(electionReportCategoriesEndpoint, '/election-reports/categories');
   });
 
   test('Election report form type only allows update or incident', () {
@@ -102,6 +112,23 @@ void main() {
       'Violence',
       'Others',
     ]);
+  });
+
+  test('The same category is retained for different report types', () {
+    final categories = deduplicateIncidentCategories(const [
+      IncidentCategory(
+        value: 'others',
+        label: 'Others',
+        type: electionUpdateFormType,
+      ),
+      IncidentCategory(
+        value: 'others',
+        label: 'Others',
+        type: electionIncidentFormType,
+      ),
+    ]);
+
+    expect(categories, hasLength(2));
   });
 
   test('AppUser round-trips through json', () {

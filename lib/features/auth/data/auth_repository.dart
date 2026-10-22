@@ -4,6 +4,8 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/network/dio_client.dart';
 import '../models/app_user.dart';
 
+const accountDeletionEndpoint = '/account-deletion';
+
 class AuthResult {
   const AuthResult(this.token, this.user);
   final String token;
@@ -127,6 +129,13 @@ class AuthRepository {
 
   Future<void> logout() async {
     await _client.dio.post('/contributor/logout');
+  }
+
+  Future<void> deleteAccount({required String token}) async {
+    await _client.dio.delete(
+      accountDeletionEndpoint,
+      options: Options(headers: {'Authorization': 'Bearer $token'}),
+    );
   }
 
   Future<AppUser> profile() async {

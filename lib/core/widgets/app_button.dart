@@ -10,6 +10,7 @@ class AppButton extends StatelessWidget {
     this.loading = false,
     this.icon,
     this.secondary = false,
+    this.destructive = false,
   });
 
   final String label;
@@ -17,6 +18,7 @@ class AppButton extends StatelessWidget {
   final bool loading;
   final IconData? icon;
   final bool secondary;
+  final bool destructive;
 
   @override
   Widget build(BuildContext context) {
@@ -37,17 +39,18 @@ class AppButton extends StatelessWidget {
               Flexible(child: Text(label, overflow: TextOverflow.ellipsis)),
             ],
           );
+    final color = destructive ? AppColors.danger : AppColors.primary;
     final style = secondary
         ? OutlinedButton.styleFrom(
-            foregroundColor: AppColors.primary,
-            side: const BorderSide(color: AppColors.primary),
+            foregroundColor: color,
+            side: BorderSide(color: color),
             minimumSize: const Size.fromHeight(52),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),
             ),
           )
         : FilledButton.styleFrom(
-            backgroundColor: AppColors.primary,
+            backgroundColor: color,
             minimumSize: const Size.fromHeight(52),
             shape: RoundedRectangleBorder(
               borderRadius: BorderRadius.circular(14),

@@ -5,6 +5,8 @@ import '../../../core/network/dio_client.dart';
 import '../../../core/storage/hive_service.dart';
 import '../models/incident_category.dart';
 
+const electionReportCategoriesEndpoint = '/election-reports/categories';
+
 class IncidentCategoryRepository {
   IncidentCategoryRepository(this._client);
 
@@ -12,7 +14,7 @@ class IncidentCategoryRepository {
 
   Future<List<IncidentCategory>> categories() async {
     try {
-      final response = await _client.dio.get('/reports/categories');
+      final response = await _client.dio.get(electionReportCategoriesEndpoint);
       final categories = _parseCategories(response.data);
       await HiveService.saveIncidentCategories(categories);
       return categories;
