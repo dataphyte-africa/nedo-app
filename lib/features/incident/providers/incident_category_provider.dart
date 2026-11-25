@@ -8,8 +8,9 @@ final incidentCategoryRepositoryProvider = Provider(
   (ref) => IncidentCategoryRepository(ref.watch(dioClientProvider)),
 );
 
-final incidentCategoriesProvider = FutureProvider<List<IncidentCategory>>((
-  ref,
-) {
-  return ref.watch(incidentCategoryRepositoryProvider).categories();
-});
+final incidentCategoriesProvider =
+    FutureProvider.family<List<IncidentCategory>, String>((ref, type) {
+      return ref
+          .watch(incidentCategoryRepositoryProvider)
+          .categories(type: type);
+    });

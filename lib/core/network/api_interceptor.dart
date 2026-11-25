@@ -114,7 +114,8 @@ class ApiInterceptor extends Interceptor {
   Object? _normalize(Object? value) {
     if (value is FormData) {
       return {
-        for (final field in value.fields) field.key: field.value,
+        for (final field in value.fields)
+          field.key: _redact(field.key, field.value),
         for (final file in value.files)
           file.key: {
             'filename': file.value.filename,
@@ -125,7 +126,7 @@ class ApiInterceptor extends Interceptor {
     }
     if (value is Map) {
       return value.map(
-        (key, item) => MapEntry(key.toString(), _normalize(item)),
+        (key, item) => MapEntry(key.toString(), _redact(key.toString(), item)),
       );
     }
     if (value is List) {
@@ -139,5 +140,15 @@ class ApiInterceptor extends Interceptor {
       };
     }
     return value;
+  }
+
+  Object? _redact(String key, Object? value) {
+    final normalizedKey = key.toLowerCase();
+    if (normalizedKey.contains('password') ||
+        normalizedKey.contains('token') ||
+        normalizedKey.contains('secret')) {
+      return '[REDACTED]';
+    }
+    return _normalize(value);
   }
 }

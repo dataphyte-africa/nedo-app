@@ -193,7 +193,7 @@ class _LocalDataRow extends StatelessWidget {
   }
 
   static String _formatDateTime(DateTime value) {
-    return formatGmtPlusOne(value, twelveHour: false);
+    return formatGmtPlusOne(value);
   }
 }
 

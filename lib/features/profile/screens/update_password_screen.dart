@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/theme.dart';
@@ -7,7 +8,9 @@ import '../../../core/network/error_message.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_text_field.dart';
 import '../../../core/widgets/app_toast.dart';
+import '../../../core/widgets/success_bottom_sheet.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../widgets/profile_page_header.dart';
 
 class UpdatePasswordScreen extends ConsumerStatefulWidget {
   const UpdatePasswordScreen({super.key});
@@ -34,7 +37,7 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
     try {
-      final message = await ref
+      await ref
           .read(authControllerProvider.notifier)
           .updatePassword(
             currentPassword: _currentPassword.text,
@@ -42,7 +45,12 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
             passwordConfirmation: _confirmPassword.text,
           );
       if (!mounted) return;
-      AppToast.success(context, message);
+      await showSuccessBottomSheet(
+        context,
+        title: 'Password Changed successful!',
+        message: 'You have successfully changed your password',
+      );
+      if (!mounted) return;
       context.pop();
     } catch (error) {
       if (mounted) AppToast.error(context, errorMessage(error));
@@ -52,6 +60,9 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
   String? _passwordValidator(String? value) {
     if (value == null || value.isEmpty) return 'Required';
     if (value.length < 8) return 'Password must be at least 8 characters';
+    if (value == _currentPassword.text) {
+      return 'New password must differ from current password';
+    }
     return null;
   }
 
@@ -59,54 +70,105 @@ class _UpdatePasswordScreenState extends ConsumerState<UpdatePasswordScreen> {
   Widget build(BuildContext context) {
     final loading = ref.watch(authControllerProvider).loading;
     return Scaffold(
-      appBar: AppBar(title: const Text('Change password')),
+      backgroundColor: Colors.white,
       body: SafeArea(
         child: Form(
           key: _formKey,
-          child: ListView(
-            padding: const EdgeInsets.fromLTRB(20, 24, 20, 28),
+          child: Column(
             children: [
-              const Text(
-                'Enter your current password, then choose a new password.',
-                style: TextStyle(color: AppColors.muted, height: 1.4),
+              Padding(
+                padding: EdgeInsets.fromLTRB(24.w, 18.h, 24.w, 0),
+                child: ProfilePageHeader(
+                  title: 'Change Password',
+                  onBack: context.pop,
+                ),
               ),
-              const SizedBox(height: 24),
-              AppTextField(
-                label: 'Current password',
-                controller: _currentPassword,
-                required: true,
-                obscureText: true,
-              ),
-              const SizedBox(height: 14),
-              AppTextField(
-                label: 'New password',
-                controller: _newPassword,
-                required: true,
-                obscureText: true,
-                validator: _passwordValidator,
-              ),
-              const SizedBox(height: 14),
-              AppTextField(
-                label: 'Confirm new password',
-                controller: _confirmPassword,
-                required: true,
-                obscureText: true,
-                validator: (value) {
-                  if (value == null || value.isEmpty) return 'Required';
-                  if (value != _newPassword.text) {
-                    return 'Passwords do not match';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 24),
-              AppButton(
-                label: 'Update password',
-                icon: Icons.lock_reset_rounded,
-                loading: loading,
-                onPressed: loading ? null : _submit,
+              Expanded(
+                child: ListView(
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.fromLTRB(24.w, 36.h, 24.w, 28.h),
+                  children: [
+                    Text(
+                      'Input your password',
+                      style: TextStyle(
+                        color: AppColors.text,
+                        fontSize: 30.sp,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.4,
+                      ),
+                    ),
+                    SizedBox(height: 10.h),
+                    Text(
+                      'To confirm this action is taken by you, Input\n'
+                      'your password to proceed',
+                      style: TextStyle(
+                        color: AppColors.muted,
+                        fontSize: 16.sp,
+                        height: 1.45,
+                      ),
+                    ),
+                    SizedBox(height: 34.h),
+                    AppTextField(
+                      label: 'Current Password',
+                      controller: _currentPassword,
+                      required: true,
+                      showRequiredIndicator: false,
+                      labelAbove: true,
+                      hintText: 'Input Password',
+                      obscureText: true,
+                      textInputAction: TextInputAction.next,
+                    ),
+                    SizedBox(height: 24.h),
+                    AppTextField(
+                      label: 'Password',
+                      controller: _newPassword,
+                      required: true,
+                      showRequiredIndicator: false,
+                      labelAbove: true,
+                      hintText: 'Input Password',
+                      obscureText: true,
+                      textInputAction: TextInputAction.next,
+                      validator: _passwordValidator,
+                    ),
+                    SizedBox(height: 24.h),
+                    AppTextField(
+                      label: 'Confirm Password',
+                      controller: _confirmPassword,
+                      required: true,
+                      showRequiredIndicator: false,
+                      labelAbove: true,
+                      hintText: 'Input Password',
+                      obscureText: true,
+                      textInputAction: TextInputAction.done,
+                      onFieldSubmitted: (_) => _submit(),
+                      validator: (value) {
+                        if (value == null || value.isEmpty) return 'Required';
+                        if (value != _newPassword.text) {
+                          return 'Passwords do not match';
+                        }
+                        return null;
+                      },
+                    ),
+                  ],
+                ),
               ),
             ],
+          ),
+        ),
+      ),
+      bottomNavigationBar: SafeArea(
+        top: false,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(24.w, 12.h, 24.w, 22.h),
+          child: AppButton(
+            label: 'Change password',
+            loading: loading,
+            onPressed: loading ? null : _submit,
+            height: 52,
+            borderRadius: 14,
+            elevation: 5,
+            shadowColor: AppColors.primary.withValues(alpha: .25),
           ),
         ),
       ),

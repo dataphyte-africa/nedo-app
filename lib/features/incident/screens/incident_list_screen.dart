@@ -6,6 +6,7 @@ import '../../../app/theme.dart';
 import '../../../core/utils/app_date_time.dart';
 import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_card.dart';
+import '../../../core/widgets/compact_floating_action_button.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/submission_status_badge.dart';
 import '../../election_report/models/offline_submission.dart';
@@ -56,10 +57,18 @@ class _IncidentListScreenState extends ConsumerState<IncidentListScreen>
           tabs: _tabs.map((tab) => Tab(text: tab.label)).toList(),
         ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.go('/incident/new'),
-        icon: const Icon(Icons.add_rounded),
-        label: const Text('New report'),
+      floatingActionButton: CompactFloatingActionButton(
+        label: 'New report',
+        icon: Icons.add_rounded,
+        onPressed: () {
+          final reportType = _tabs[_tabController.index].formType;
+          context.go(
+            Uri(
+              path: '/incident/new',
+              queryParameters: {'type': reportType},
+            ).toString(),
+          );
+        },
       ),
       body: TabBarView(
         controller: _tabController,
@@ -85,7 +94,9 @@ class _IncidentTabBody extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final submissionsAsync = ref.watch(incidentSubmissionsProvider(formType));
+    final submissionsAsync = ref.watch(
+      incidentSubmissionsProvider(IncidentSubmissionQuery(formType: formType)),
+    );
     final localSubmissions = ref
         .watch(submissionsProvider)
         .where(
@@ -98,8 +109,11 @@ class _IncidentTabBody extends ConsumerWidget {
         .toList();
 
     return RefreshIndicator(
-      onRefresh: () async =>
-          ref.refresh(incidentSubmissionsProvider(formType).future),
+      onRefresh: () async => ref.refresh(
+        incidentSubmissionsProvider(
+          IncidentSubmissionQuery(formType: formType),
+        ).future,
+      ),
       child: submissionsAsync.when(
         data: (submissions) => submissions.isEmpty && localSubmissions.isEmpty
             ? const _IncidentEmptyState()
@@ -115,8 +129,11 @@ class _IncidentTabBody extends ConsumerWidget {
               ),
         error: (error, _) => localSubmissions.isEmpty
             ? _IncidentListError(
-                onRetry: () =>
-                    ref.invalidate(incidentSubmissionsProvider(formType)),
+                onRetry: () => ref.invalidate(
+                  incidentSubmissionsProvider(
+                    IncidentSubmissionQuery(formType: formType),
+                  ),
+                ),
               )
             : _IncidentList(
                 localSubmissions: localSubmissions,
@@ -167,7 +184,10 @@ class _LocalIncidentCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final category =
         item.payload['category']?.toString() ?? 'Updates/Incidents';
-    final election = item.payload['_election_name']?.toString() ?? 'Election';
+    final electionCycle =
+        item.payload['_election_cycle_name']?.toString() ??
+        item.payload['_election_name']?.toString() ??
+        'Election cycle unavailable';
     return AppCard(
       onTap: () => context.push('/incident/offline/${item.id}', extra: item),
       child: Column(
@@ -190,7 +210,7 @@ class _LocalIncidentCard extends StatelessWidget {
           ),
           const SizedBox(height: 6),
           Text(
-            _titleCase(election),
+            _titleCase(electionCycle),
             style: const TextStyle(
               color: AppColors.muted,
               fontWeight: FontWeight.w700,
@@ -297,7 +317,9 @@ class _IncidentSubmissionCard extends StatelessWidget {
           const SizedBox(height: 6),
           Text(
             _titleCase(
-              item.electionName.isEmpty ? 'Election' : item.electionName,
+              item.electionCycle.isEmpty
+                  ? 'Election cycle unavailable'
+                  : item.electionCycle,
             ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,

@@ -1,17 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:go_router/go_router.dart';
+import 'package:dio/dio.dart';
+import 'package:image_picker/image_picker.dart';
 
 import '../../../app/theme.dart';
+import '../../../core/network/error_message.dart';
 import '../../../core/services/local_data_sync_service.dart';
-import '../../../core/widgets/account_deletion_confirmation_dialog.dart';
-import '../../../core/widgets/app_button.dart';
-import '../../../core/widgets/app_card.dart';
-import '../../../core/widgets/local_data_status_card.dart';
+import '../../../core/widgets/app_toast.dart';
 import '../../../core/widgets/logout_confirmation_dialog.dart';
-import '../../../core/widgets/section_header.dart';
 import '../../auth/providers/auth_provider.dart';
-import '../../election_report/providers/submission_provider.dart';
+import '../widgets/profile_components.dart';
 
 class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
@@ -21,224 +21,170 @@ class ProfileScreen extends ConsumerStatefulWidget {
 }
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
-  late Future<void> _profileFuture;
+  bool _refreshing = false;
+  bool _uploadingProfileImage = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _profileFuture = Future.value();
+  Future<void> _pickAndUploadProfileImage() async {
+    if (_uploadingProfileImage) return;
+    try {
+      final picked = await ImagePicker().pickImage(
+        source: ImageSource.gallery,
+        imageQuality: 85,
+      );
+      if (picked == null || !mounted) return;
+
+      setState(() => _uploadingProfileImage = true);
+      await ref.read(authControllerProvider.notifier).updateProfile({
+        'profile_image': await MultipartFile.fromFile(
+          picked.path,
+          filename: picked.name,
+        ),
+      });
+      if (mounted) {
+        AppToast.success(context, 'Profile photo updated successfully.');
+      }
+    } catch (error) {
+      if (mounted) AppToast.error(context, errorMessage(error));
+    } finally {
+      if (mounted) setState(() => _uploadingProfileImage = false);
+    }
   }
 
   Future<void> _refreshProfile() async {
-    await ref.read(localDataSyncServiceProvider).syncNow();
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    try {
+      await ref.read(localDataSyncServiceProvider).syncNow();
+    } catch (error) {
+      if (mounted) AppToast.error(context, errorMessage(error));
+    } finally {
+      if (mounted) setState(() => _refreshing = false);
+    }
   }
 
-  void _retryProfile() {
-    setState(() {
-      _profileFuture = _refreshProfile();
-    });
+  Future<void> _logout() async {
+    final confirmed = await confirmLogout(context);
+    if (!confirmed || !mounted) return;
+    await ref.read(authControllerProvider.notifier).logout();
+    if (mounted) context.go('/login');
   }
 
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(authControllerProvider).user;
-    final submissions = ref.watch(submissionsProvider);
+    final name = user?.fullName.trim().isNotEmpty == true
+        ? user!.fullName
+        : 'Contributor';
+    final registrationArea = user?.registrationArea.trim().isNotEmpty == true
+        ? user!.registrationArea
+        : user?.pollingUnit.trim().isNotEmpty == true
+        ? user!.pollingUnit
+        : '-';
+    final stateName = user?.state.trim().isNotEmpty == true
+        ? user!.state
+        : 'State';
+    final coordinationState = user?.coordinationState.trim().isNotEmpty == true
+        ? user!.coordinationState
+        : stateName;
+    final profileSubtitle = user?.isStateCoordinator == true
+        ? 'State Coordination ($coordinationState)'
+        : 'Election Observer';
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Profile')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        children: [
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: AppColors.border),
-            ),
-            child: Column(
-              children: [
-                Container(
-                  height: 70,
-                  width: 70,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: .1),
-                    borderRadius: BorderRadius.circular(24),
-                  ),
-                  child: const Icon(
-                    Icons.person_rounded,
-                    color: AppColors.primary,
-                    size: 36,
-                  ),
+      backgroundColor: const Color(0xFFF8FAFC),
+      body: SafeArea(
+        child: RefreshIndicator(
+          color: AppColors.primary,
+          onRefresh: _refreshProfile,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: EdgeInsets.fromLTRB(24.w, 28.h, 24.w, 28.h),
+            children: [
+              Text(
+                'Profile',
+                style: TextStyle(
+                  color: AppColors.text,
+                  fontSize: 28.sp,
+                  fontWeight: FontWeight.w700,
                 ),
-                const SizedBox(height: 12),
-                Text(
-                  user?.fullName.isEmpty ?? true
-                      ? 'Contributor'
-                      : user!.fullName,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w900),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  user?.email ?? '',
-                  style: const TextStyle(color: AppColors.muted),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          AppCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SectionHeader(
-                  'Assigned area',
-                  action: FutureBuilder<void>(
-                    future: _profileFuture,
-                    builder: (context, snapshot) {
-                      if (snapshot.connectionState == ConnectionState.waiting) {
-                        return const SizedBox(
-                          width: 18,
-                          height: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        );
-                      }
-                      return IconButton(
-                        tooltip: 'Refresh local data',
-                        onPressed: _retryProfile,
-                        icon: const Icon(Icons.refresh_rounded),
-                      );
-                    },
-                  ),
-                ),
-                FutureBuilder<void>(
-                  future: _profileFuture,
-                  builder: (context, snapshot) {
-                    if (!snapshot.hasError) return const SizedBox.shrink();
-                    return Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: _ProfileError(onRetry: _retryProfile),
-                    );
-                  },
-                ),
-                const SizedBox(height: 12),
-                _Info(label: 'State', value: user?.state ?? '-'),
-                _Info(label: 'LGA', value: user?.lga ?? '-'),
-                _Info(
-                  label: 'Registration area',
-                  value: user?.registrationArea ?? '-',
-                ),
-                _Info(
-                  label: 'Cached submissions',
-                  value: submissions.length.toString(),
-                ),
-                const SizedBox(height: 6),
-                AppButton(
-                  label: 'Update profile',
-                  icon: Icons.manage_accounts_rounded,
-                  secondary: true,
-                  onPressed: () => context.push('/profile/edit'),
-                ),
-                const SizedBox(height: 10),
-                AppButton(
-                  label: 'Change password',
-                  icon: Icons.lock_reset_rounded,
-                  secondary: true,
-                  onPressed: () => context.push('/profile/password'),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 16),
-          LocalDataStatusCard(lgaId: int.tryParse(user?.lgaId ?? '')),
-          const SizedBox(height: 20),
-          AppButton(
-            label: 'Logout',
-            icon: Icons.logout_rounded,
-            secondary: true,
-            onPressed: () async {
-              if (!await confirmLogout(context) || !context.mounted) return;
-              await ref.read(authControllerProvider.notifier).logout();
-              if (context.mounted) context.go('/login');
-            },
-          ),
-          const SizedBox(height: 12),
-          AppButton(
-            label: 'Delete account',
-            icon: Icons.delete_forever_rounded,
-            secondary: true,
-            destructive: true,
-            onPressed: () async {
-              if (!await confirmAccountDeletion(context) || !context.mounted) {
-                return;
-              }
-              await ref.read(authControllerProvider.notifier).deleteAccount();
-              if (context.mounted) context.go('/login');
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _Info extends StatelessWidget {
-  const _Info({required this.label, required this.value});
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        children: [
-          Expanded(
-            child: Text(label, style: const TextStyle(color: AppColors.muted)),
-          ),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              style: const TextStyle(fontWeight: FontWeight.w800),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ProfileError extends StatelessWidget {
-  const _ProfileError({required this.onRetry});
-
-  final VoidCallback onRetry;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: AppColors.danger.withValues(alpha: .07),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppColors.danger.withValues(alpha: .18)),
-      ),
-      child: Row(
-        children: [
-          const Icon(Icons.wifi_off_rounded, color: AppColors.danger, size: 18),
-          const SizedBox(width: 8),
-          const Expanded(
-            child: Text(
-              'Unable to refresh some local data.',
-              style: TextStyle(
-                color: AppColors.danger,
-                fontWeight: FontWeight.w700,
               ),
-            ),
+              SizedBox(height: 26.h),
+              ProfileHeroCard(
+                name: name,
+                imageUrl: user?.profileImageUrl,
+                subtitle: profileSubtitle,
+                onAvatarTap: _pickAndUploadProfileImage,
+                avatarUploading: _uploadingProfileImage,
+              ),
+              SizedBox(height: 28.h),
+              const ProfileSectionTitle('Observer details'),
+              SizedBox(height: 14.h),
+              ProfileDetailsCard(
+                details: [
+                  ProfileDetail(
+                    label: 'Registration Area',
+                    value: registrationArea,
+                  ),
+                  ProfileDetail(label: 'Email', value: user?.email ?? '-'),
+                  ProfileDetail(label: 'State', value: user?.state ?? '-'),
+                  ProfileDetail(label: 'LGA', value: user?.lga ?? '-'),
+                ],
+                onUpdate: () => context.push('/profile/edit'),
+              ),
+              SizedBox(height: 28.h),
+              const ProfileSectionTitle('Operations'),
+              SizedBox(height: 14.h),
+              ProfileActionGroup(
+                items: [
+                  ProfileActionItem(
+                    label: 'Account details',
+                    icon: Icons.account_balance_wallet_outlined,
+                    status: user?.bankAccount == null ? 'Pending' : null,
+                    onTap: () => context.push('/profile/account-details'),
+                  ),
+                  ProfileActionItem(
+                    label: user?.isStateCoordinator == true
+                        ? 'State Coordination ($coordinationState)'
+                        : '$stateName observers report',
+                    icon: Icons.people_alt_outlined,
+                    onTap: () => context.push('/profile/state-coordination'),
+                  ),
+                ],
+              ),
+              SizedBox(height: 28.h),
+              const ProfileSectionTitle('Manage account'),
+              SizedBox(height: 14.h),
+              ProfileActionGroup(
+                items: [
+                  ProfileActionItem(
+                    label: 'Change Password',
+                    icon: Icons.lock_outline_rounded,
+                    onTap: () => context.push('/profile/password'),
+                  ),
+                  ProfileActionItem(
+                    label: 'Notifications settings',
+                    icon: Icons.person_outline_rounded,
+                    onTap: () => AppToast.info(
+                      context,
+                      'Notification settings will be available soon.',
+                    ),
+                  ),
+                  ProfileActionItem(
+                    label: 'Logout',
+                    icon: Icons.logout_rounded,
+                    iconColor: AppColors.danger,
+                    iconBackground: const Color(0xFFFFF0F1),
+                    onTap: _logout,
+                  ),
+                ],
+              ),
+              if (_refreshing) ...[
+                SizedBox(height: 16.h),
+                const Center(child: CircularProgressIndicator()),
+              ],
+            ],
           ),
-          TextButton(onPressed: onRetry, child: const Text('Retry')),
-        ],
+        ),
       ),
     );
   }

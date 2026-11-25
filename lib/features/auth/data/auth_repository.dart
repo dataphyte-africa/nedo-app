@@ -4,7 +4,8 @@ import '../../../core/network/api_exception.dart';
 import '../../../core/network/dio_client.dart';
 import '../models/app_user.dart';
 
-const accountDeletionEndpoint = '/account-deletion';
+const accountDeletionEndpoint = '/contributor/account';
+const accountDeletionPasswordField = 'password';
 
 class AuthResult {
   const AuthResult(this.token, this.user);
@@ -131,10 +132,20 @@ class AuthRepository {
     await _client.dio.post('/contributor/logout');
   }
 
-  Future<void> deleteAccount({required String token}) async {
+  Future<void> deleteAccount({
+    required String token,
+    required String password,
+  }) async {
     await _client.dio.delete(
       accountDeletionEndpoint,
-      options: Options(headers: {'Authorization': 'Bearer $token'}),
+      data: FormData.fromMap({accountDeletionPasswordField: password}),
+      options: Options(
+        contentType: Headers.multipartFormDataContentType,
+        headers: {
+          'Authorization': 'Bearer $token',
+          'Accept': 'application/json',
+        },
+      ),
     );
   }
 
@@ -153,8 +164,8 @@ class AuthRepository {
   Future<AppUser> updateProfile(Map<String, dynamic> payload) async {
     final response = await _client.dio.post(
       '/contributor/profile',
-      data: payload,
-      options: Options(contentType: Headers.jsonContentType),
+      data: FormData.fromMap(payload),
+      options: Options(contentType: Headers.multipartFormDataContentType),
     );
     final body = response.data is Map
         ? Map<String, dynamic>.from(response.data as Map)

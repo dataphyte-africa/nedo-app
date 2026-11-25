@@ -1,19 +1,24 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/theme.dart';
 import '../../../core/services/biometric_service.dart';
 import '../../../core/storage/shared_prefs_service.dart';
 import '../../../core/widgets/app_button.dart';
+import '../../../core/widgets/app_logo.dart';
+import '../providers/auth_provider.dart';
 
-class UnlockScreen extends StatefulWidget {
+class UnlockScreen extends ConsumerStatefulWidget {
   const UnlockScreen({super.key});
 
   @override
-  State<UnlockScreen> createState() => _UnlockScreenState();
+  ConsumerState<UnlockScreen> createState() => _UnlockScreenState();
 }
 
-class _UnlockScreenState extends State<UnlockScreen> {
+class _UnlockScreenState extends ConsumerState<UnlockScreen> {
   final _biometricService = BiometricService();
   bool loading = false;
   bool biometricAvailable = false;
@@ -50,16 +55,26 @@ class _UnlockScreenState extends State<UnlockScreen> {
     if (ok) context.go('/home');
   }
 
+  Future<void> _logout() async {
+    if (loading) return;
+    setState(() => loading = true);
+    await ref.read(authControllerProvider.notifier).logout();
+    if (!mounted) return;
+    context.go('/login');
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = SharedPrefsService.user;
     final name = user?.fullName.trim().isNotEmpty == true
         ? user!.fullName.trim()
         : 'Contributor';
-    final emailOrPhone = user?.email.trim().isNotEmpty == true
-        ? user!.email.trim()
-        : user?.phone.trim() ?? '';
-    final initials = _initialsFrom(name);
+    final contact = user?.email.trim().isNotEmpty == true
+        ? _maskEmail(user!.email.trim())
+        : _maskPhone(user?.phone.trim() ?? '');
+    final biometricAsset = defaultTargetPlatform == TargetPlatform.iOS
+        ? 'assets/images/auth/biometric_face.png'
+        : 'assets/images/auth/biometric_fingerprint.png';
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -67,135 +82,81 @@ class _UnlockScreenState extends State<UnlockScreen> {
         child: LayoutBuilder(
           builder: (context, constraints) {
             return SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(22, 18, 22, 28),
+              padding: EdgeInsets.fromLTRB(24.w, 18.h, 24.w, 24.h),
               child: ConstrainedBox(
                 constraints: BoxConstraints(minHeight: constraints.maxHeight),
                 child: Column(
                   children: [
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: TextButton(
-                        onPressed: () => context.go('/login'),
-                        child: const Text('Login another account'),
-                      ),
+                    SizedBox(width: 92.w, height: 34.h, child: const AppLogo()),
+                    SizedBox(height: 66.h),
+                    _UnlockProfileAvatar(
+                      name: name,
+                      imageUrl: user?.profileImageUrl,
                     ),
-                    const SizedBox(height: 18),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.fromLTRB(18, 22, 18, 20),
-                      decoration: BoxDecoration(
-                        color: AppColors.primary,
-                        borderRadius: BorderRadius.circular(28),
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppColors.primary.withValues(alpha: .2),
-                            blurRadius: 24,
-                            offset: const Offset(0, 12),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        children: [
-                          Container(
-                            height: 92,
-                            width: 92,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(30),
-                              border: Border.all(
-                                color: Colors.white.withValues(alpha: .72),
-                                width: 4,
-                              ),
-                            ),
-                            child: Center(
-                              child: Text(
-                                initials,
-                                style: const TextStyle(
-                                  color: AppColors.primary,
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.w900,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          Text(
-                            name,
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.titleLarge
-                                ?.copyWith(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.w900,
-                                ),
-                          ),
-                          if (emailOrPhone.isNotEmpty) ...[
-                            const SizedBox(height: 6),
-                            Text(
-                              emailOrPhone,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Colors.white.withValues(alpha: .82),
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 38),
-                    Icon(
-                      biometricAvailable
-                          ? Icons.fingerprint_rounded
-                          : Icons.lock_outline_rounded,
-                      color: AppColors.primary,
-                      size: 68,
-                    ),
-                    const SizedBox(height: 16),
+                    SizedBox(height: 12.h),
                     Text(
-                      biometricAvailable
-                          ? 'Confirm it is you'
-                          : 'Unlock your account',
+                      name,
                       textAlign: TextAlign.center,
-                      style: Theme.of(context).textTheme.headlineSmall
-                          ?.copyWith(
-                            color: AppColors.text,
-                            fontWeight: FontWeight.w900,
-                          ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      checkingBiometric
-                          ? 'Checking your phone security...'
-                          : biometricAvailable
-                          ? 'Use your fingerprint, face unlock, or device passcode to continue.'
-                          : 'This phone does not have biometric unlock available. Continue with your password.',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: AppColors.muted,
-                        height: 1.42,
+                      style: TextStyle(
+                        color: AppColors.text,
+                        fontSize: 17.sp,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const SizedBox(height: 28),
+                    if (contact.isNotEmpty) ...[
+                      SizedBox(height: 4.h),
+                      Text(
+                        contact,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: AppColors.muted,
+                          fontSize: 14.sp,
+                        ),
+                      ),
+                    ],
+                    SizedBox(height: 64.h),
+                    Image.asset(
+                      biometricAsset,
+                      width: 82.r,
+                      height: 82.r,
+                      fit: BoxFit.contain,
+                    ),
+                    SizedBox(height: 14.h),
+                    Text(
+                      'login using your biometric method',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: AppColors.muted, fontSize: 15.sp),
+                    ),
+                    SizedBox(height: 32.h),
                     AppButton(
                       label: biometricAvailable
-                          ? 'Unlock with biometrics'
-                          : 'Use password',
-                      icon: biometricAvailable
-                          ? Icons.fingerprint_rounded
-                          : Icons.lock_open_rounded,
+                          ? 'Verify fingerprint'
+                          : 'Login with password',
                       loading: loading || checkingBiometric,
+                      elevation: 4,
+                      shadowColor: AppColors.primary.withValues(alpha: .28),
                       onPressed: checkingBiometric
                           ? null
                           : biometricAvailable
                           ? _unlock
                           : () => context.go('/login'),
                     ),
-                    const SizedBox(height: 12),
-                    AppButton(
-                      label: 'Login another account',
-                      icon: Icons.person_add_alt_1_rounded,
-                      secondary: true,
-                      onPressed: () => context.go('/login'),
+                    SizedBox(height: 280.h),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _UnlockLink(label: 'Logout', onTap: _logout),
+                        Container(
+                          width: 1,
+                          height: 16.h,
+                          margin: EdgeInsets.symmetric(horizontal: 10.w),
+                          color: const Color(0xFFE2E8F0),
+                        ),
+                        _UnlockLink(
+                          label: 'Login with password',
+                          onTap: () => context.go('/login'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
@@ -206,16 +167,113 @@ class _UnlockScreenState extends State<UnlockScreen> {
       ),
     );
   }
+}
 
-  String _initialsFrom(String value) {
-    final parts = value
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((part) => part.isNotEmpty)
-        .toList();
-    if (parts.isEmpty) return 'EC';
-    if (parts.length == 1) return parts.first.characters.first.toUpperCase();
-    return '${parts.first.characters.first}${parts.last.characters.first}'
-        .toUpperCase();
+class _UnlockProfileAvatar extends StatelessWidget {
+  const _UnlockProfileAvatar({required this.name, this.imageUrl});
+
+  final String name;
+  final String? imageUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final normalizedUrl = imageUrl?.trim();
+    return Container(
+      width: 78.r,
+      height: 78.r,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
+      ),
+      child: normalizedUrl == null || normalizedUrl.isEmpty
+          ? _InitialsAvatar(initials: _initials(name))
+          : Image.network(
+              normalizedUrl,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) =>
+                  _InitialsAvatar(initials: _initials(name)),
+            ),
+    );
   }
+}
+
+class _InitialsAvatar extends StatelessWidget {
+  const _InitialsAvatar({required this.initials});
+
+  final String initials;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF0284C7), Color(0xFF075985)],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+        ),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        initials,
+        style: TextStyle(
+          color: Colors.white,
+          fontSize: 20.sp,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+  }
+}
+
+class _UnlockLink extends StatelessWidget {
+  const _UnlockLink({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8.r),
+      child: Padding(
+        padding: EdgeInsets.symmetric(horizontal: 2.w, vertical: 4.h),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: AppColors.primary,
+            fontSize: 14.sp,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String _initials(String name) {
+  final words = name
+      .trim()
+      .split(RegExp(r'\s+'))
+      .where((word) => word.isNotEmpty)
+      .toList();
+  if (words.isEmpty) return 'C';
+  if (words.length == 1) {
+    final word = words.first;
+    return word.substring(0, word.length > 1 ? 2 : 1).toUpperCase();
+  }
+  return '${words.first[0]}${words.last[0]}'.toUpperCase();
+}
+
+String _maskEmail(String email) {
+  final at = email.indexOf('@');
+  if (at <= 0) return email;
+  final visible = email.substring(0, at > 3 ? 3 : at);
+  return '$visible*******${email.substring(at)}';
+}
+
+String _maskPhone(String phone) {
+  if (phone.length <= 4) return phone;
+  return '${List.filled(phone.length - 4, '*').join()}${phone.substring(phone.length - 4)}';
 }

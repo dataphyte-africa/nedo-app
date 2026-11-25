@@ -8,6 +8,7 @@ import '../../features/election_report/models/offline_submission.dart';
 import '../../features/election_report/providers/submission_provider.dart';
 import '../../features/home/providers/dashboard_provider.dart';
 import '../../features/incident/providers/incident_submission_provider.dart';
+import '../storage/hive_service.dart';
 
 final syncServiceProvider = Provider<SyncService>((ref) {
   final service = SyncService(ref);
@@ -58,6 +59,10 @@ class SyncService {
       await controller.mark(submission.id, SubmissionStatus.syncing);
       try {
         await repository.submitOffline(submission);
+        final draftKey = submission.payload['_draft_key']?.toString();
+        if (draftKey != null && draftKey.isNotEmpty) {
+          await HiveService.drafts.delete(draftKey);
+        }
         await controller.delete(submission.id);
         await _deleteSyncedRecordedAudio(submission);
         _ref.invalidate(dashboardProvider);
@@ -67,7 +72,11 @@ class SyncService {
           final formType =
               submission.payload['form_type']?.toString() ??
               electionUpdateFormType;
-          _ref.invalidate(incidentSubmissionsProvider(formType));
+          _ref.invalidate(
+            incidentSubmissionsProvider(
+              IncidentSubmissionQuery(formType: formType),
+            ),
+          );
         }
       } catch (error) {
         hadFailure = true;

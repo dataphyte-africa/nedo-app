@@ -1,3 +1,5 @@
+import '../../profile/models/bank_account_details.dart';
+
 class AppUser {
   const AppUser({
     required this.id,
@@ -12,6 +14,11 @@ class AppUser {
     required this.registrationAreaId,
     required this.registrationArea,
     this.pollingUnit = '',
+    this.onboardingRequired = false,
+    this.profileImageUrl,
+    this.bankAccount,
+    this.isStateCoordinator = false,
+    this.coordinationState = '',
   });
 
   final String id;
@@ -26,9 +33,36 @@ class AppUser {
   final String registrationAreaId;
   final String registrationArea;
   final String pollingUnit;
+  final bool onboardingRequired;
+  final String? profileImageUrl;
+  final BankAccountDetails? bankAccount;
+  final bool isStateCoordinator;
+  final String coordinationState;
 
   bool get hasCompleteLocation =>
       _validId(stateId) && _validId(lgaId) && _validId(registrationAreaId);
+
+  bool get hasCompleteProfile => !onboardingRequired && hasCompleteLocation;
+
+  AppUser copyWith({BankAccountDetails? bankAccount}) => AppUser(
+    id: id,
+    fullName: fullName,
+    email: email,
+    phone: phone,
+    gender: gender,
+    state: state,
+    stateId: stateId,
+    lgaId: lgaId,
+    lga: lga,
+    registrationAreaId: registrationAreaId,
+    registrationArea: registrationArea,
+    pollingUnit: pollingUnit,
+    onboardingRequired: onboardingRequired,
+    profileImageUrl: profileImageUrl,
+    bankAccount: bankAccount ?? this.bankAccount,
+    isStateCoordinator: isStateCoordinator,
+    coordinationState: coordinationState,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -47,6 +81,11 @@ class AppUser {
     'registrationArea': registrationArea,
     'pollingUnit': pollingUnit,
     'polling_unit': pollingUnit,
+    'onboarding_required': onboardingRequired,
+    'profile_image_url': profileImageUrl,
+    'bank_account': bankAccount?.toJson(),
+    'is_state_coordinator': isStateCoordinator,
+    'coordination_state': coordinationState,
   };
 
   factory AppUser.fromJson(Map<String, dynamic> json) => AppUser(
@@ -75,7 +114,25 @@ class AppUser {
     pollingUnit: _locationName(
       json['pollingUnit'] ?? json['polling_unit'] ?? json['polling_unit_name'],
     ),
+    onboardingRequired: _boolValue(
+      json['onboardingRequired'] ?? json['onboarding_required'],
+    ),
+    profileImageUrl: _nullableString(
+      json['profileImageUrl'] ?? json['profile_image_url'],
+    ),
+    bankAccount: _bankAccount(json['bank_account'] ?? json['bankAccount']),
+    isStateCoordinator: _boolValue(
+      json['isStateCoordinator'] ?? json['is_state_coordinator'],
+    ),
+    coordinationState: _locationName(
+      json['coordinationState'] ?? json['coordination_state'],
+    ),
   );
+}
+
+BankAccountDetails? _bankAccount(Object? value) {
+  if (value is! Map) return null;
+  return BankAccountDetails.fromJson(Map<String, dynamic>.from(value));
 }
 
 bool _validId(String value) => (int.tryParse(value.trim()) ?? 0) > 0;
@@ -93,4 +150,16 @@ String _locationName(Object? value) {
     return name.isNotEmpty ? name : code;
   }
   return value?.toString() ?? '';
+}
+
+bool _boolValue(Object? value) {
+  if (value is bool) return value;
+  if (value is num) return value != 0;
+  final normalized = value?.toString().trim().toLowerCase();
+  return normalized == 'true' || normalized == '1' || normalized == 'yes';
+}
+
+String? _nullableString(Object? value) {
+  final normalized = value?.toString().trim() ?? '';
+  return normalized.isEmpty ? null : normalized;
 }

@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'app/app.dart';
 import 'core/storage/hive_service.dart';
 import 'core/storage/shared_prefs_service.dart';
+import 'core/widgets/splash_artwork.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -79,7 +80,7 @@ class _AppBootstrapState extends State<_AppBootstrap> {
                         ],
                       ),
                     )
-                  : const CircularProgressIndicator(),
+          : const SplashArtwork(),
             ),
           ),
         );

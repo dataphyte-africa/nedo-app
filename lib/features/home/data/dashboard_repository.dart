@@ -4,6 +4,8 @@ import '../../../core/network/dio_client.dart';
 import '../../../core/storage/hive_service.dart';
 import '../models/dashboard_data.dart';
 
+const dashboardEndpoint = '/dashboard';
+
 class DashboardRepository {
   DashboardRepository(this._client);
 
@@ -11,7 +13,7 @@ class DashboardRepository {
 
   Future<DashboardData> dashboard({required String userId}) async {
     try {
-      final response = await _client.dio.get('/contributor/dashboard');
+      final response = await _client.dio.get(dashboardEndpoint);
       final data = response.data is Map
           ? Map<String, dynamic>.from(response.data as Map)
           : <String, dynamic>{};

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../app/theme.dart';
+import 'app_radio.dart';
 
 class AppDropdown extends StatelessWidget {
   const AppDropdown({
@@ -265,12 +266,15 @@ class _DropdownOptionTile extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 10),
-              Icon(
-                selected
-                    ? Icons.check_circle_rounded
-                    : Icons.radio_button_unchecked_rounded,
-                color: selected ? AppColors.primary : AppColors.border,
-              ),
+              selected
+                  ? const Icon(
+                      Icons.check_circle_rounded,
+                      color: AppColors.primary,
+                    )
+                  : const AppRadio(
+                      selected: false,
+                      inactiveColor: AppColors.border,
+                    ),
             ],
           ),
         ),

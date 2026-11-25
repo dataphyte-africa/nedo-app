@@ -16,6 +16,8 @@ class MediaPicker extends StatelessWidget {
     this.video = false,
     this.allowVideo = false,
     this.maxMb = 4,
+    this.maxFiles,
+    this.showImagePreviews = false,
   });
 
   final List<String> paths;
@@ -23,8 +25,14 @@ class MediaPicker extends StatelessWidget {
   final bool video;
   final bool allowVideo;
   final int maxMb;
+  final int? maxFiles;
+  final bool showImagePreviews;
 
-  Future<void> _pick(BuildContext context) async {
+  Future<void> _pick(BuildContext context, {int? replaceIndex}) async {
+    if (replaceIndex == null && maxFiles != null && paths.length >= maxFiles!) {
+      AppToast.info(context, 'You can add up to $maxFiles files.');
+      return;
+    }
     final picker = ImagePicker();
     final action = await _chooseMediaAction(context);
     if (action == null) return;
@@ -50,7 +58,9 @@ class MediaPicker extends StatelessWidget {
       AppToast.error(context, 'Each file must be ${maxMb}MB or smaller.');
       return;
     }
-    for (final selectedPath in paths) {
+    for (var index = 0; index < paths.length; index++) {
+      if (index == replaceIndex) continue;
+      final selectedPath = paths[index];
       if (await filesHaveSameContent(file.path, selectedPath)) {
         if (context.mounted) {
           AppToast.info(context, 'This file is already selected.');
@@ -59,7 +69,13 @@ class MediaPicker extends StatelessWidget {
       }
     }
     final persistedPath = await _persistPickedFile(file);
-    onChanged([...paths, persistedPath]);
+    if (replaceIndex == null) {
+      onChanged([...paths, persistedPath]);
+    } else {
+      final updated = List<String>.from(paths);
+      updated[replaceIndex] = persistedPath;
+      onChanged(updated);
+    }
   }
 
   Future<String> _persistPickedFile(XFile file) async {
@@ -207,7 +223,19 @@ class MediaPicker extends StatelessWidget {
                   ),
                 ],
               ),
-              if (paths.isNotEmpty) ...[
+              if (paths.isNotEmpty && showImagePreviews) ...[
+                const SizedBox(height: 12),
+                for (var index = 0; index < paths.length; index++) ...[
+                  _SelectedMediaPreview(
+                    path: paths[index],
+                    onReplace: () => _pick(context, replaceIndex: index),
+                    onRemove: () => onChanged(
+                      paths.where((path) => path != paths[index]).toList(),
+                    ),
+                  ),
+                  if (index < paths.length - 1) const SizedBox(height: 10),
+                ],
+              ] else if (paths.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
@@ -231,6 +259,153 @@ class MediaPicker extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SelectedMediaPreview extends StatelessWidget {
+  const _SelectedMediaPreview({
+    required this.path,
+    required this.onReplace,
+    required this.onRemove,
+  });
+
+  final String path;
+  final VoidCallback onReplace;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final isImage = _isImagePath(path);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE1E5EA)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(13),
+            child: Stack(
+              children: [
+                AspectRatio(
+                  aspectRatio: 1.65,
+                  child: isImage
+                      ? _ImagePreview(path: path)
+                      : Container(
+                          color: const Color(0xFFF1F3F6),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            Icons.insert_drive_file_outlined,
+                            color: AppColors.muted,
+                            size: 34,
+                          ),
+                        ),
+                ),
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Material(
+                    color: Colors.white.withValues(alpha: .92),
+                    shape: const CircleBorder(),
+                    child: IconButton(
+                      tooltip: 'Replace media',
+                      onPressed: onReplace,
+                      icon: const Icon(
+                        Icons.refresh_rounded,
+                        color: AppColors.primary,
+                        size: 20,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 7, 6, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    path.split('/').last,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: AppColors.text, fontSize: 13),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Remove media',
+                  onPressed: onRemove,
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(
+                    Icons.close_rounded,
+                    color: AppColors.muted,
+                    size: 18,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ImagePreview extends StatelessWidget {
+  const _ImagePreview({required this.path});
+
+  final String path;
+
+  @override
+  Widget build(BuildContext context) {
+    final uri = Uri.tryParse(path);
+    final isRemote =
+        uri != null && (uri.scheme == 'http' || uri.scheme == 'https');
+    return isRemote
+        ? Image.network(
+            path,
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const _BrokenMediaPreview(),
+          )
+        : Image.file(
+            File(path),
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const _BrokenMediaPreview(),
+          );
+  }
+}
+
+class _BrokenMediaPreview extends StatelessWidget {
+  const _BrokenMediaPreview();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      color: const Color(0xFFF1F3F6),
+      alignment: Alignment.center,
+      child: const Icon(
+        Icons.broken_image_outlined,
+        color: AppColors.muted,
+        size: 34,
+      ),
+    );
+  }
+}
+
+bool _isImagePath(String path) {
+  final extension = path.split('?').first.split('.').last.toLowerCase();
+  return const {
+    'jpg',
+    'jpeg',
+    'png',
+    'webp',
+    'heic',
+    'heif',
+  }.contains(extension);
 }
 
 enum _MediaPickAction {

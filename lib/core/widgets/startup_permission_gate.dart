@@ -1,6 +1,5 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../app/theme.dart';
@@ -26,7 +25,7 @@ class _StartupPermissionGateState extends State<StartupPermissionGate> {
     Permission.locationWhenInUse,
     Permission.camera,
     Permission.microphone,
-    if (Platform.isIOS) Permission.photos,
+    if (defaultTargetPlatform == TargetPlatform.iOS) Permission.photos,
   ];
 
   @override
@@ -36,7 +35,7 @@ class _StartupPermissionGateState extends State<StartupPermissionGate> {
   }
 
   Future<void> _requestPermissions() async {
-    if (_requesting || !mounted) return;
+    if (kIsWeb || _requesting || !mounted) return;
     _requesting = true;
     try {
       final missing = <Permission>[];

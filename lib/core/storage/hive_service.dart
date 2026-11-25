@@ -145,6 +145,33 @@ class HiveService {
         .toList();
   }
 
+  static String _assignedElectionsKey(int electionCycleId) =>
+      'assigned_elections_cycle_$electionCycleId';
+
+  static Future<void> saveAssignedElections(
+    int electionCycleId,
+    List<AppElection> elections,
+  ) {
+    return electionDataCache.put(_assignedElectionsKey(electionCycleId), {
+      'election_cycle_id': electionCycleId,
+      'last_updated_at': DateTime.now().toIso8601String(),
+      'items': elections.map((election) => election.toJson()).toList(),
+    });
+  }
+
+  static List<AppElection> assignedElections(int electionCycleId) {
+    final cached = electionDataCache.get(
+      _assignedElectionsKey(electionCycleId),
+    );
+    final items = cached?['items'];
+    if (items is! List) return const [];
+    return items
+        .whereType<Map>()
+        .map((item) => AppElection.fromJson(Map<String, dynamic>.from(item)))
+        .where((election) => election.id != 0 && election.name.isNotEmpty)
+        .toList();
+  }
+
   static DateTime? electionsLastUpdatedAt() {
     final cached = electionDataCache.get('elections');
     final value = cached?['last_updated_at']?.toString();
@@ -181,23 +208,31 @@ class HiveService {
   }
 
   static Future<void> saveIncidentCategories(
+    String type,
     List<IncidentCategory> categories,
   ) {
+    final existing = incidentCategories();
+    final merged = [
+      ...existing.where((category) => category.type != type),
+      ...categories,
+    ];
     return electionDataCache.put('report_categories', {
       'last_updated_at': DateTime.now().toIso8601String(),
-      'items': categories.map((category) => category.toJson()).toList(),
+      'items': merged.map((category) => category.toJson()).toList(),
     });
   }
 
-  static List<IncidentCategory> incidentCategories() {
+  static List<IncidentCategory> incidentCategories({String? type}) {
     final cached = electionDataCache.get('report_categories');
     final items = cached?['items'];
     if (items is! List) return const [];
-    return deduplicateIncidentCategories(
+    final categories = deduplicateIncidentCategories(
       items.whereType<Map>().map(
         (item) => IncidentCategory.fromJson(Map<String, dynamic>.from(item)),
       ),
     );
+    if (type == null) return categories;
+    return categories.where((category) => category.type == type).toList();
   }
 
   static DateTime? incidentCategoriesLastUpdatedAt() {

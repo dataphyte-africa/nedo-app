@@ -12,7 +12,7 @@ class DioClient {
 
   static const configuredBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://election.dataphyte.com/api/v1',
+    defaultValue: 'https://election_staging.on-forge.com/api/v1',
   );
 
   static bool get isStagingEnvironment {
@@ -37,7 +37,10 @@ class DioClient {
       ) {
     final host = Uri.tryParse(_baseUrl)?.host;
     final allowStagingCertificate = host == 'election_staging.on-forge.com';
-    if (kDebugMode || allowStagingCertificate) {
+    // Flutter web must use its browser adapter so the request actually goes
+    // through the browser's fetch/CORS stack. The IO adapter is only valid on
+    // native platforms and can fail before a login request is sent.
+    if (!kIsWeb && (kDebugMode || allowStagingCertificate)) {
       dio.httpClientAdapter = IOHttpClientAdapter(
         createHttpClient: () {
           final client = HttpClient();

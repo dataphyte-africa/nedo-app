@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../app/theme.dart';
@@ -9,24 +10,27 @@ import '../../../core/network/error_message.dart';
 import '../../../core/network/queue_decision.dart';
 import '../../../core/services/submission_location_service.dart';
 import '../../../core/storage/hive_service.dart';
-import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_card.dart';
-import '../../../core/widgets/app_dropdown.dart';
 import '../../../core/widgets/app_text_field.dart';
 import '../../../core/widgets/app_toast.dart';
-import '../../../core/widgets/media_picker.dart';
-import '../../../core/widgets/section_header.dart';
 import '../../../core/widgets/submission_confirmation_dialog.dart';
 import '../../../core/widgets/submission_error_dialog.dart';
+import '../../auth/models/app_user.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../auth/providers/location_provider.dart';
 import '../../home/providers/dashboard_provider.dart';
 import '../models/app_election.dart';
 import '../models/offline_submission.dart';
 import '../models/party.dart';
+import '../data/submission_repository.dart';
 import '../providers/election_provider.dart';
 import '../providers/party_provider.dart';
 import '../providers/submission_provider.dart';
+import '../../election_update/widgets/election_update_success_sheet.dart';
+import '../../incident/widgets/incident_report_components.dart';
+import '../../incident/widgets/incident_report_search_sheet.dart';
+import '../../incident/widgets/incident_report_stage_header.dart';
+import '../widgets/election_report_components.dart';
 
 class ElectionReportScreen extends ConsumerStatefulWidget {
   const ElectionReportScreen({super.key, this.offlineSubmissionId});
@@ -47,16 +51,17 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
   final parties = <_PartyVote>[];
   final images = <String>[];
   int currentStep = 0;
+  String? electionCycle;
   String? election;
   String source = 'Polling Unit';
   String? unitOrArea;
   bool loading = false;
   bool partySyncScheduled = false;
-  final confirmedDiscrepancies = <String>{};
 
   bool get _isEditingOffline => widget.offlineSubmissionId != null;
 
   bool get _canSubmit =>
+      electionCycle != null &&
       election != null &&
       unitOrArea != null &&
       registered.text.trim().isNotEmpty &&
@@ -76,7 +81,7 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
   bool get _canContinue {
     switch (currentStep) {
       case 0:
-        return election != null && unitOrArea != null;
+        return electionCycle != null && election != null && unitOrArea != null;
       case 1:
         return registered.text.trim().isNotEmpty &&
             accredited.text.trim().isNotEmpty &&
@@ -126,7 +131,6 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
   }
 
   void _onFieldChanged() => setState(() {
-    confirmedDiscrepancies.clear();
     _saveDraft();
   });
 
@@ -138,12 +142,6 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
         AppToast.error(context, error);
         return;
       }
-      final discrepancy = _voteTotalsDiscrepancy();
-      if (discrepancy != null &&
-          !await _confirmDiscrepancyIfNeeded(discrepancy)) {
-        return;
-      }
-      if (!mounted) return;
     }
     if (currentStep == 2) {
       final error = _partyVotesInputError();
@@ -151,20 +149,24 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
         AppToast.error(context, error);
         return;
       }
-      final discrepancy = _partyVotesDiscrepancy();
-      if (discrepancy != null &&
-          !await _confirmDiscrepancyIfNeeded(discrepancy)) {
-        return;
-      }
     }
     if (currentStep < 3) {
-      setState(() => currentStep += 1);
+      setState(() {
+        currentStep += 1;
+        _saveDraft();
+      });
     }
   }
 
   void _previousStep() {
-    if (currentStep == 0) return;
-    setState(() => currentStep -= 1);
+    if (currentStep == 0) {
+      context.pop();
+      return;
+    }
+    setState(() {
+      currentStep -= 1;
+      _saveDraft();
+    });
   }
 
   int? _voteValue(TextEditingController controller) {
@@ -306,75 +308,6 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
     return 'election_report_${userId ?? 'anonymous'}';
   }
 
-  Future<bool> _confirmDiscrepancyIfNeeded(String reason) async {
-    if (confirmedDiscrepancies.contains(reason)) return true;
-    var checked = false;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) {
-        return StatefulBuilder(
-          builder: (context, setDialogState) {
-            return AlertDialog(
-              insetPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 24,
-              ),
-              titlePadding: const EdgeInsets.fromLTRB(18, 20, 18, 0),
-              contentPadding: const EdgeInsets.fromLTRB(18, 14, 18, 8),
-              actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-              title: const Text("Results don't add up"),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Please review this irregularity before continuing:',
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    reason,
-                    style: const TextStyle(
-                      color: AppColors.danger,
-                      fontWeight: FontWeight.w700,
-                      height: 1.35,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: checked,
-                    onChanged: (value) =>
-                        setDialogState(() => checked = value ?? false),
-                    title: const Text('Yes, the data is correct'),
-                    controlAffinity: ListTileControlAffinity.leading,
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(false),
-                  child: const Text('Review'),
-                ),
-                FilledButton(
-                  onPressed: checked
-                      ? () => Navigator.of(context).pop(true)
-                      : null,
-                  child: const Text('Continue'),
-                ),
-              ],
-            );
-          },
-        );
-      },
-    );
-    if (confirmed == true) {
-      confirmedDiscrepancies.add(reason);
-      return true;
-    }
-    return false;
-  }
-
   void _restore() {
     final draft = HiveService.drafts.get(_draftKey);
     if (draft != null) {
@@ -392,6 +325,7 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
     final payload = submission.payload;
     _restoreValues({
       'election': payload['_election_name'],
+      'electionCycle': payload['_election_cycle_name'],
       'source': payload['result_source']?.toString() == 'registration_area'
           ? 'Registration Area'
           : 'Polling Unit',
@@ -406,7 +340,8 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
   }
 
   void _restoreValues(Map<dynamic, dynamic> draft) {
-    election = draft['election'] as String?;
+    electionCycle = draft['electionCycle']?.toString();
+    election = electionCycle == null ? null : draft['election']?.toString();
     source = draft['source'] as String? ?? source;
     unitOrArea = draft['unitOrArea'] as String?;
     registered.text = draft['registered']?.toString() ?? '';
@@ -426,6 +361,10 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
             ),
           ),
         );
+    }
+    final savedStep = int.tryParse(draft['currentStep']?.toString() ?? '');
+    if (savedStep != null && savedStep >= 0 && savedStep <= 3) {
+      currentStep = savedStep;
     }
   }
 
@@ -471,6 +410,7 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
 
   void _saveDraft() {
     HiveService.drafts.put(_draftKey, {
+      'electionCycle': electionCycle,
       'election': election,
       'source': source,
       'unitOrArea': unitOrArea,
@@ -479,6 +419,7 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
       'valid': valid.text,
       'rejected': rejected.text,
       'images': images,
+      'currentStep': currentStep,
       'parties': parties
           .map((p) => {'party': p.party.text, 'votes': p.votes.text})
           .toList(),
@@ -489,6 +430,7 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
     HiveService.drafts.delete(_draftKey);
     setState(() {
       currentStep = 0;
+      electionCycle = null;
       election = null;
       source = 'Polling Unit';
       unitOrArea = null;
@@ -496,7 +438,6 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
       accredited.clear();
       valid.clear();
       rejected.clear();
-      confirmedDiscrepancies.clear();
       images.clear();
       for (final party in parties) {
         party.dispose(_onFieldChanged);
@@ -507,14 +448,18 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
   }
 
   Map<String, dynamic> _payload({
-    required List<AppElection> elections,
+    required List<AppElection> cycles,
+    required List<AppElection> assignedElections,
     required List<PollingUnit> pollingUnits,
     required List<LocationOption> registrationAreas,
   }) {
-    final electionId = elections
-        .where((item) => item.name == election)
-        .map((item) => item.id)
+    final selectedCycle = cycles
+        .where((item) => item.name == electionCycle)
         .firstOrNull;
+    final selectedElection = assignedElections
+        .where((item) => item.name == election)
+        .firstOrNull;
+    final electionId = selectedElection?.electionId ?? selectedElection?.id;
     final pollingUnit = pollingUnits
         .where((item) => item.displayName == unitOrArea)
         .firstOrNull;
@@ -527,6 +472,7 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
 
     return {
       if (electionId != null) 'election_id': electionId,
+      if (selectedCycle != null) 'election_cycle_id': selectedCycle.id,
       'result_source': source == 'Polling Unit'
           ? 'polling_unit'
           : 'registration_area',
@@ -538,19 +484,27 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
       'valid_votes': _voteValue(valid)!,
       'rejected_votes': _voteValue(rejected)!,
       'party_votes': parties
-          .map((p) => {'party': p.party.text, 'votes': _voteValue(p.votes)!})
+          .map(
+            (p) => {
+              'party': _partyAcronym(p.party.text),
+              'votes': _voteValue(p.votes)!,
+            },
+          )
           .toList(),
+      '_idempotency_key': generateIdempotencyKey(),
       if (_allDiscrepancies() != null) 'discrepancy_confirmed': true,
       if (election != null) '_election_name': election,
+      if (electionCycle != null) '_election_cycle_name': electionCycle,
       if (unitOrArea != null) '_location_name': unitOrArea,
     };
   }
 
   Future<void> _submit() async {
     if (images.isEmpty) {
+      setState(() => currentStep = 2);
       await showSubmissionErrorDialog(
         context,
-        'Attach at least one result-sheet image.',
+        'Add at least one result sheet image before submitting.',
       );
       return;
     }
@@ -568,11 +522,6 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
       );
       return;
     }
-    final discrepancy = _allDiscrepancies();
-    if (discrepancy != null &&
-        !await _confirmDiscrepancyIfNeeded(discrepancy)) {
-      return;
-    }
     if (!mounted) return;
     if (!_isEditingOffline &&
         !await confirmSubmission(context, submissionName: 'result')) {
@@ -583,11 +532,19 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
       ref.read(authControllerProvider).user?.lgaId ?? '',
     );
     setState(() => loading = true);
-    late final List<AppElection> elections;
+    late final List<AppElection> cycles;
+    late final List<AppElection> assignedElections;
     late final List<PollingUnit> pollingUnits;
     late final List<LocationOption> registrationAreas;
     try {
-      elections = await ref.read(electionsProvider.future);
+      cycles = await ref.read(electionsProvider.future);
+      final selectedCycleId = cycles
+          .where((item) => item.name == electionCycle)
+          .map((item) => item.id)
+          .firstOrNull;
+      assignedElections = selectedCycleId == null
+          ? const []
+          : await ref.read(assignedElectionsProvider(selectedCycleId).future);
       if (source == 'Polling Unit') {
         pollingUnits = await ref.read(pollingUnitsProvider(lgaId).future);
         registrationAreas = const [];
@@ -606,14 +563,17 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
     }
     if (!mounted) return;
     final payload = _payload(
-      elections: elections,
+      cycles: cycles,
+      assignedElections: assignedElections,
       pollingUnits: pollingUnits,
       registrationAreas: registrationAreas,
     );
     final hasLocationId =
         payload.containsKey('polling_unit_id') ||
         payload.containsKey('registration_area_id');
-    if (!payload.containsKey('election_id') || !hasLocationId) {
+    if (!payload.containsKey('election_id') ||
+        !payload.containsKey('election_cycle_id') ||
+        !hasLocationId) {
       setState(() => loading = false);
       await showSubmissionErrorDialog(
         context,
@@ -673,7 +633,14 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
       ref.invalidate(resultSubmissionsProvider);
       ref.invalidate(dashboardProvider);
       if (mounted) {
-        AppToast.success(context, 'Election report submitted.');
+        await showReportSuccessSheet(
+          context,
+          reportTitle: 'election',
+          successTitle: 'Result Submitted Successfully',
+          successMessage:
+              'You have successfully submitted your election. Thank you for documenting what matters.',
+        );
+        if (!mounted) return;
         context.go('/election-report');
       }
     } catch (error) {
@@ -699,460 +666,568 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
     }
   }
 
+  Future<void> _selectElectionCycle(List<String> names) async {
+    if (names.isEmpty) return;
+    final selected = await showIncidentReportSearchSheet(
+      context,
+      title: 'Select election cycle',
+      searchHint: 'Search election cycle',
+      items: names,
+      selectedValue: electionCycle,
+    );
+    if (selected == null || !mounted) return;
+    if (selected != electionCycle) {
+      for (final party in parties) {
+        party.dispose(_onFieldChanged);
+      }
+      parties.clear();
+      partySyncScheduled = false;
+    }
+    setState(() {
+      electionCycle = selected;
+      election = null;
+      _saveDraft();
+    });
+  }
+
+  Future<void> _selectElection(List<String> names) async {
+    if (names.isEmpty) return;
+    final selected = await showIncidentReportSearchSheet(
+      context,
+      title: 'Select election',
+      searchHint: 'Search election',
+      items: names,
+      selectedValue: election,
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      election = selected;
+      _saveDraft();
+    });
+  }
+
+  Future<void> _selectLocation(List<String> locations) async {
+    if (locations.isEmpty) return;
+    final isPollingUnit = source == 'Polling Unit';
+    final selected = await showIncidentReportSearchSheet(
+      context,
+      title: isPollingUnit ? 'Select polling unit' : 'Select registration area',
+      searchHint: isPollingUnit
+          ? 'Search polling unit'
+          : 'Search registration area',
+      items: locations,
+      selectedValue: unitOrArea,
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      unitOrArea = selected;
+      _saveDraft();
+    });
+  }
+
+  void _selectSource(String value) {
+    setState(() {
+      source = value;
+      unitOrArea = null;
+      _saveDraft();
+    });
+  }
+
+  Widget _stageIntro(String title, String descriptionText) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: TextStyle(
+            color: AppColors.text,
+            fontSize: 29.sp,
+            fontWeight: FontWeight.w700,
+            height: 1.12,
+          ),
+        ),
+        SizedBox(height: 10.h),
+        Text(
+          descriptionText,
+          style: TextStyle(
+            color: AppColors.muted,
+            fontSize: 16.sp,
+            height: 1.45,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildInformationStage({
+    required AsyncValue<List<AppElection>> electionsAsync,
+    required List<String> cycleNames,
+    required AsyncValue<List<AppElection>> assignedElectionsAsync,
+    required List<String> electionNames,
+    required List<String> locations,
+    required AsyncValue<List<PollingUnit>> pollingUnitsAsync,
+    required AsyncValue<List<LocationOption>> registrationAreasAsync,
+    required int? lgaId,
+  }) {
+    return ListView(
+      padding: EdgeInsets.fromLTRB(24.w, 26.h, 24.w, 28.h),
+      children: [
+        _stageIntro(
+          'Result Information',
+          'Tell us where these results were recorded and select the election cycle.',
+        ),
+        SizedBox(height: 28.h),
+        IncidentReportSelectField(
+          label: 'Election cycle',
+          value: electionCycle,
+          placeholder: electionsAsync.isLoading
+              ? 'Loading election cycles'
+              : 'Select election cycle',
+          highlighted: true,
+          onTap: cycleNames.isEmpty
+              ? null
+              : () => _selectElectionCycle(cycleNames),
+        ),
+        SizedBox(height: 18.h),
+        IncidentReportSelectField(
+          label: 'Election',
+          value: election,
+          placeholder: assignedElectionsAsync.isLoading
+              ? 'Loading elections'
+              : 'Select election',
+          onTap: electionNames.isEmpty
+              ? null
+              : () => _selectElection(electionNames),
+        ),
+        SizedBox(height: 28.h),
+        Text(
+          'Where are these results from?',
+          style: TextStyle(
+            color: AppColors.text,
+            fontSize: 20.sp,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        SizedBox(height: 12.h),
+        IncidentLocationToggle(value: source, onChanged: _selectSource),
+        SizedBox(height: 24.h),
+        Text(
+          source == 'Polling Unit' ? 'Polling unit' : 'Registration area',
+          style: TextStyle(
+            color: AppColors.text,
+            fontSize: 20.sp,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        SizedBox(height: 8.h),
+        IncidentReportSelectField(
+          label: source == 'Polling Unit'
+              ? 'Polling unit'
+              : 'Registration area',
+          value: unitOrArea,
+          placeholder: source == 'Polling Unit'
+              ? (pollingUnitsAsync.isLoading
+                    ? 'Loading polling units'
+                    : 'Select unit')
+              : (registrationAreasAsync.isLoading
+                    ? 'Loading registration areas'
+                    : 'Select area'),
+          insideLabel: false,
+          onTap: locations.isEmpty ? null : () => _selectLocation(locations),
+        ),
+        if (pollingUnitsAsync.hasError || registrationAreasAsync.hasError)
+          Padding(
+            padding: EdgeInsets.only(top: 6.h),
+            child: TextButton.icon(
+              onPressed: () {
+                ref.invalidate(pollingUnitsProvider(lgaId));
+                ref.invalidate(registrationAreasProvider(lgaId));
+              },
+              icon: const Icon(Icons.refresh_rounded),
+              label: const Text('Retry loading locations'),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildVoterStatisticsStage() {
+    return ListView(
+      padding: EdgeInsets.fromLTRB(24.w, 26.h, 24.w, 28.h),
+      children: [
+        _stageIntro(
+          'Voter Statistics',
+          'Enter the voter figures exactly as recorded on the official result sheet.',
+        ),
+        SizedBox(height: 28.h),
+        AppTextField(
+          label: 'Registered Voters',
+          controller: registered,
+          required: true,
+          labelAbove: true,
+          hintText: '0',
+          keyboardType: TextInputType.number,
+          validator: _registeredValidator,
+        ),
+        SizedBox(height: 22.h),
+        AppTextField(
+          label: 'Accredited Voters',
+          controller: accredited,
+          required: true,
+          labelAbove: true,
+          hintText: '0',
+          keyboardType: TextInputType.number,
+          validator: _accreditedValidator,
+        ),
+        SizedBox(height: 22.h),
+        AppTextField(
+          label: 'Valid Votes',
+          controller: valid,
+          required: true,
+          labelAbove: true,
+          hintText: '0',
+          keyboardType: TextInputType.number,
+          validator: _validValidator,
+        ),
+        SizedBox(height: 22.h),
+        AppTextField(
+          label: 'Rejected Votes',
+          controller: rejected,
+          required: true,
+          labelAbove: true,
+          hintText: '0',
+          keyboardType: TextInputType.number,
+          validator: _rejectedValidator,
+        ),
+      ],
+    );
+  }
+
+  String _partyAcronym(String value) {
+    final separator = value.indexOf(' - ');
+    return separator == -1 ? value : value.substring(0, separator);
+  }
+
+  String _partyName(String value) {
+    final separator = value.indexOf(' - ');
+    return separator == -1 ? value : value.substring(separator + 3);
+  }
+
+  Widget _buildPartyVotesStage({
+    required AsyncValue<List<Party>> partyAsync,
+    required int? selectedElectionId,
+  }) {
+    final validVotes = _voteValue(valid) ?? 0;
+    final partyVotes = parties.fold<int>(
+      0,
+      (total, party) => total + (_voteValue(party.votes) ?? 0),
+    );
+    return ListView(
+      padding: EdgeInsets.fromLTRB(24.w, 26.h, 24.w, 28.h),
+      children: [
+        _stageIntro(
+          'Party Votes',
+          'Record each party’s votes and attach the official result sheet.',
+        ),
+        SizedBox(height: 26.h),
+        if (partyAsync.isLoading && parties.isEmpty)
+          const AppCard(
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: 12),
+                Expanded(child: Text('Loading parties...')),
+              ],
+            ),
+          ),
+        if (partyAsync.hasError && parties.isEmpty)
+          AppCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Unable to load parties.'),
+                TextButton.icon(
+                  onPressed: () {
+                    if (selectedElectionId != null) {
+                      ref.invalidate(partiesProvider(selectedElectionId));
+                    }
+                  },
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Retry'),
+                ),
+              ],
+            ),
+          ),
+        for (final party in parties) ...[
+          ElectionPartyVoteRow(
+            acronym: _partyAcronym(party.party.text),
+            name: _partyName(party.party.text),
+            controller: party.votes,
+            validator: (_) => _partyVoteValidator(party),
+          ),
+          SizedBox(height: 22.h),
+        ],
+        ElectionResultSheetCard(
+          paths: images,
+          onChanged: (value) => setState(() {
+            images
+              ..clear()
+              ..addAll(value);
+            _saveDraft();
+          }),
+        ),
+        SizedBox(height: 18.h),
+        ElectionResultTotalsCard(
+          partyVotes: partyVotes,
+          validVotes: validVotes,
+          error: _partyVotesDiscrepancy(),
+        ),
+      ],
+    );
+  }
+
+  String _numberLabel(TextEditingController controller) {
+    final value = _voteValue(controller);
+    if (value == null) return '0';
+    return value.toString();
+  }
+
+  Widget _buildReviewStage({required AppUser? user}) {
+    final validVotes = _voteValue(valid) ?? 0;
+    final rejectedVotes = _voteValue(rejected) ?? 0;
+    final partyTotal = parties.fold<int>(
+      0,
+      (total, party) => total + (_voteValue(party.votes) ?? 0),
+    );
+    return ListView(
+      padding: EdgeInsets.fromLTRB(24.w, 26.h, 24.w, 28.h),
+      children: [
+        _stageIntro(
+          'Review Election Results',
+          'Check your figures and result sheet for accuracy before submitting.',
+        ),
+        SizedBox(height: 24.h),
+        IncidentReportSelectField(
+          label: 'Election cycle',
+          value: electionCycle,
+          placeholder: 'Select election cycle',
+          highlighted: true,
+          onTap: () => setState(() => currentStep = 0),
+        ),
+        SizedBox(height: 16.h),
+        ElectionResultReviewCard(
+          title: 'Election Information',
+          onEdit: () => setState(() => currentStep = 0),
+          child: Column(
+            children: [
+              ElectionResultReviewRow(
+                label: 'Election',
+                value: election ?? 'Not selected',
+              ),
+              ElectionResultReviewRow(label: 'Result source', value: source),
+              ElectionResultReviewRow(
+                label: 'Location',
+                value: unitOrArea ?? 'Not selected',
+              ),
+              ElectionResultReviewRow(
+                label: 'State',
+                value: user?.state ?? 'Not available',
+              ),
+              ElectionResultReviewRow(
+                label: 'LGA',
+                value: user?.lga ?? 'Not available',
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: 16.h),
+        ElectionResultReviewCard(
+          title: 'Voter Statistics',
+          onEdit: () => setState(() => currentStep = 1),
+          child: Column(
+            children: [
+              ElectionResultReviewRow(
+                label: 'Registered Voters',
+                value: _numberLabel(registered),
+              ),
+              ElectionResultReviewRow(
+                label: 'Accredited Voters',
+                value: _numberLabel(accredited),
+              ),
+              ElectionResultReviewRow(
+                label: 'Valid Votes',
+                value: _numberLabel(valid),
+              ),
+              ElectionResultReviewRow(
+                label: 'Rejected Votes',
+                value: _numberLabel(rejected),
+              ),
+              ElectionResultReviewRow(
+                label: 'Total Votes',
+                value: (validVotes + rejectedVotes).toString(),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: 16.h),
+        ElectionResultReviewCard(
+          title: 'Part vote distribution',
+          onEdit: () => setState(() => currentStep = 2),
+          child: Column(
+            children: [
+              for (final party in parties)
+                ElectionResultReviewRow(
+                  label: _partyAcronym(party.party.text),
+                  value: _numberLabel(party.votes),
+                ),
+              ElectionResultReviewRow(
+                label: 'Total Party Votes',
+                value: partyTotal.toString(),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(height: 16.h),
+        ElectionResultReviewCard(
+          title: 'Result sheet',
+          onEdit: () => setState(() => currentStep = 2),
+          child: ElectionResultSheetCard(
+            paths: images,
+            required: true,
+            onChanged: (value) => setState(() {
+              images
+                ..clear()
+                ..addAll(value);
+              _saveDraft();
+            }),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(authControllerProvider).user;
     final lgaId = int.tryParse(user?.lgaId ?? '');
     final pollingUnitsAsync = ref.watch(pollingUnitsProvider(lgaId));
-    final savedPollingUnits = pollingUnitsAsync.valueOrNull ?? const [];
-    final pollingUnitNames = savedPollingUnits
-        .map((unit) => unit.displayName)
-        .toList();
+    final pollingUnitNames =
+        (pollingUnitsAsync.valueOrNull ?? const <PollingUnit>[])
+            .map((unit) => unit.displayName)
+            .toList();
     final registrationAreasAsync = ref.watch(registrationAreasProvider(lgaId));
     final registrationAreaNames =
         (registrationAreasAsync.valueOrNull ?? const <LocationOption>[])
             .map((area) => area.name)
             .toList();
     final electionsAsync = ref.watch(electionsProvider);
-    final electionOptions = electionsAsync.valueOrNull ?? const <AppElection>[];
-    final electionNames = electionOptions
-        .map((election) => election.name)
-        .toList();
+    final cycleOptions = electionsAsync.valueOrNull ?? const <AppElection>[];
+    final cycleNames = cycleOptions.map((item) => item.name).toList();
+    final firstOpenCycle = cycleOptions
+        .where((item) => item.isOpen)
+        .firstOrNull;
+    if (electionCycle == null && firstOpenCycle != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || electionCycle != null) return;
+        setState(() {
+          electionCycle = firstOpenCycle.name;
+          _saveDraft();
+        });
+      });
+    }
+    final selectedCycleId = cycleOptions
+        .where((item) => item.name == electionCycle)
+        .map((item) => item.id)
+        .firstOrNull;
+    final assignedElectionsAsync = selectedCycleId == null
+        ? const AsyncValue<List<AppElection>>.data([])
+        : ref.watch(assignedElectionsProvider(selectedCycleId));
+    final electionOptions =
+        assignedElectionsAsync.valueOrNull ?? const <AppElection>[];
+    final electionNames = electionOptions.map((item) => item.name).toList();
+    if (election == null && electionNames.length == 1) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || election != null) return;
+        setState(() {
+          election = electionNames.single;
+          _saveDraft();
+        });
+      });
+    }
     final locations = source == 'Polling Unit'
         ? pollingUnitNames
         : registrationAreaNames;
     final selectedElectionId = electionOptions
         .where((item) => item.name == election)
-        .map((item) => item.id)
+        .map((item) => item.electionId ?? item.id)
         .firstOrNull;
     final partyOptionsAsync = selectedElectionId == null
         ? const AsyncValue<List<Party>>.data([])
         : ref.watch(partiesProvider(selectedElectionId));
     final partyOptions = partyOptionsAsync.valueOrNull ?? const <Party>[];
     _syncPartiesFromOptions(partyOptions);
+
     return Scaffold(
-      appBar: AppBar(
-        title: Text(_isEditingOffline ? 'Edit saved result' : 'Result'),
-      ),
-      body: Form(
-        key: formKey,
-        onChanged: _saveDraft,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: _ResultStepTracker(currentStep: currentStep),
-            ),
-            Expanded(
-              child: IndexedStack(
-                index: currentStep,
-                children: [
-                  _StepScrollView(
-                    children: [
-                      const _DraftNotice(),
-                      const SizedBox(height: 22),
-                      const SectionHeader('Result details'),
-                      const SizedBox(height: 12),
-                      AppDropdown(
-                        label: electionsAsync.isLoading
-                            ? 'Loading elections'
-                            : 'Select election',
-                        items: electionNames,
-                        value: election,
-                        required: true,
-                        onChanged: electionNames.isEmpty
-                            ? null
-                            : (value) => setState(() {
-                                if (value != election) {
-                                  for (final party in parties) {
-                                    party.dispose(_onFieldChanged);
-                                  }
-                                  parties.clear();
-                                  partySyncScheduled = false;
-                                  confirmedDiscrepancies.clear();
-                                }
-                                election = value;
-                                _saveDraft();
-                              }),
-                      ),
-                      const SizedBox(height: 14),
-                      AppDropdown(
-                        label: 'Result source',
-                        items: const ['Polling Unit', 'Registration Area'],
-                        value: source,
-                        required: true,
-                        onChanged: (value) => setState(() {
-                          source = value ?? source;
-                          unitOrArea = null;
-                          _saveDraft();
-                        }),
-                      ),
-                      const SizedBox(height: 14),
-                      AppDropdown(
-                        label: source,
-                        items: locations,
-                        value: unitOrArea,
-                        required: true,
-                        onChanged: locations.isEmpty
-                            ? null
-                            : (value) => setState(() {
-                                unitOrArea = value;
-                                _saveDraft();
-                              }),
-                      ),
-                    ],
-                  ),
-                  _StepScrollView(
-                    children: [
-                      const SectionHeader('Vote totals'),
-                      const SizedBox(height: 12),
-                      AppTextField(
-                        label: 'Registered voters',
-                        controller: registered,
-                        required: true,
-                        keyboardType: TextInputType.number,
-                        validator: _registeredValidator,
-                      ),
-                      const SizedBox(height: 14),
-                      AppTextField(
-                        label: 'Accredited voters',
-                        controller: accredited,
-                        required: true,
-                        keyboardType: TextInputType.number,
-                        validator: _accreditedValidator,
-                      ),
-                      const SizedBox(height: 14),
-                      AppTextField(
-                        label: 'Valid votes',
-                        controller: valid,
-                        required: true,
-                        keyboardType: TextInputType.number,
-                        validator: _validValidator,
-                      ),
-                      const SizedBox(height: 14),
-                      AppTextField(
-                        label: 'Rejected votes',
-                        controller: rejected,
-                        required: true,
-                        keyboardType: TextInputType.number,
-                        validator: _rejectedValidator,
-                      ),
-                    ],
-                  ),
-                  _StepScrollView(
-                    children: [
-                      const SectionHeader('Party votes'),
-                      const SizedBox(height: 10),
-                      if (partyOptionsAsync.isLoading && parties.isEmpty)
-                        const AppCard(
-                          child: Row(
-                            children: [
-                              SizedBox(
-                                width: 20,
-                                height: 20,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                              SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  'Loading parties...',
-                                  style: TextStyle(
-                                    color: AppColors.muted,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      if (partyOptionsAsync.hasError && parties.isEmpty)
-                        AppCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Unable to load parties.',
-                                style: TextStyle(
-                                  color: AppColors.danger,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              TextButton.icon(
-                                onPressed: () => ref.invalidate(
-                                  partiesProvider(selectedElectionId!),
-                                ),
-                                icon: const Icon(Icons.refresh_rounded),
-                                label: const Text('Retry'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ...parties.indexed.map(
-                        (entry) => Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: AppCard(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  entry.$2.party.text,
-                                  style: const TextStyle(
-                                    color: AppColors.text,
-                                    fontWeight: FontWeight.w800,
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                AppTextField(
-                                  label: 'Votes',
-                                  controller: entry.$2.votes,
-                                  required: true,
-                                  keyboardType: TextInputType.number,
-                                  validator: (_) =>
-                                      _partyVoteValidator(entry.$2),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (!partyOptionsAsync.isLoading &&
-                          !partyOptionsAsync.hasError &&
-                          parties.isEmpty)
-                        const AppCard(
-                          child: Text(
-                            'No parties available yet.',
-                            style: TextStyle(
-                              color: AppColors.muted,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  _StepScrollView(
-                    children: [
-                      AppCard(
-                        padding: const EdgeInsets.all(14),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const SectionHeader('Result sheet images *'),
-                            const SizedBox(height: 10),
-                            MediaPicker(
-                              paths: images,
-                              maxMb: 4,
-                              onChanged: (value) => setState(() {
-                                images
-                                  ..clear()
-                                  ..addAll(value);
-                                _saveDraft();
-                              }),
-                            ),
-                            if (images.isEmpty) ...[
-                              const SizedBox(height: 18),
-                              const Text(
-                                'At least one result-sheet image is required.',
-                                style: TextStyle(
-                                  color: AppColors.danger,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            SafeArea(
-              top: false,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  border: Border(top: BorderSide(color: AppColors.border)),
+      backgroundColor: const Color(0xFFF8FAFC),
+      body: SafeArea(
+        child: Form(
+          key: formKey,
+          onChanged: _saveDraft,
+          child: Column(
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(24.w, 14.h, 24.w, 0),
+                child: IncidentReportStageHeader(
+                  title: 'Submit Election Results',
+                  step: currentStep + 1,
+                  totalSteps: 4,
+                  onBack: _previousStep,
                 ),
-                child: Row(
+              ),
+              Expanded(
+                child: IndexedStack(
+                  index: currentStep,
                   children: [
-                    if (currentStep > 0) ...[
-                      Expanded(
-                        child: AppButton(
-                          label: 'Previous',
-                          icon: Icons.arrow_back_rounded,
-                          secondary: true,
-                          onPressed: loading ? null : _previousStep,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                    ],
-                    Expanded(
-                      child: AppButton(
-                        label: currentStep == 3
-                            ? _isEditingOffline
-                                  ? 'Save changes locally'
-                                  : 'Submit result'
-                            : 'Next',
-                        icon: currentStep == 3
-                            ? _isEditingOffline
-                                  ? Icons.save_rounded
-                                  : Icons.cloud_upload_rounded
-                            : Icons.arrow_forward_rounded,
-                        loading: loading,
-                        onPressed: loading
-                            ? null
-                            : currentStep == 3
-                            ? _submit
-                            : !_canContinue
-                            ? null
-                            : _nextStep,
-                      ),
+                    _buildInformationStage(
+                      electionsAsync: electionsAsync,
+                      cycleNames: cycleNames,
+                      assignedElectionsAsync: assignedElectionsAsync,
+                      electionNames: electionNames,
+                      locations: locations,
+                      pollingUnitsAsync: pollingUnitsAsync,
+                      registrationAreasAsync: registrationAreasAsync,
+                      lgaId: lgaId,
                     ),
+                    _buildVoterStatisticsStage(),
+                    _buildPartyVotesStage(
+                      partyAsync: partyOptionsAsync,
+                      selectedElectionId: selectedElectionId,
+                    ),
+                    _buildReviewStage(user: user),
                   ],
                 ),
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _StepScrollView extends StatelessWidget {
-  const _StepScrollView({required this.children});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      children: children,
-    );
-  }
-}
-
-class _DraftNotice extends StatelessWidget {
-  const _DraftNotice();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.primary.withValues(alpha: .07),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.primary.withValues(alpha: .12)),
-      ),
-      child: const Text(
-        'Autosaved as you type. If network submission fails, the result is queued for sync.',
-        style: TextStyle(
-          color: AppColors.primaryDark,
-          fontWeight: FontWeight.w600,
-          height: 1.35,
-        ),
-      ),
-    );
-  }
-}
-
-class _ResultStepTracker extends StatelessWidget {
-  const _ResultStepTracker({required this.currentStep});
-
-  final int currentStep;
-
-  static const _steps = [
-    ('Details', Icons.assignment_rounded),
-    ('Voters', Icons.groups_rounded),
-    ('Parties', Icons.how_to_vote_rounded),
-    ('Images', Icons.image_rounded),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Row(
-        children: [
-          for (var index = 0; index < _steps.length; index++) ...[
-            Expanded(
-              child: _TrackerItem(
-                label: _steps[index].$1,
-                icon: _steps[index].$2,
-                active: index == currentStep,
-                complete: index < currentStep,
+              IncidentReportActionBar(
+                onPrevious: _previousStep,
+                onPrimary: currentStep == 3 ? _submit : _nextStep,
+                primaryLabel: currentStep == 3
+                    ? (_isEditingOffline ? 'Save changes' : 'Submit Result')
+                    : 'Save & continue',
+                primaryLoading: loading,
+                primaryEnabled: loading
+                    ? false
+                    : currentStep == 3
+                    ? _canSubmit
+                    : _canContinue,
               ),
-            ),
-            if (index != _steps.length - 1)
-              Container(
-                width: 18,
-                height: 2,
-                color: index < currentStep
-                    ? AppColors.primary
-                    : AppColors.border,
-              ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _TrackerItem extends StatelessWidget {
-  const _TrackerItem({
-    required this.label,
-    required this.icon,
-    required this.active,
-    required this.complete,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool active;
-  final bool complete;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = active || complete ? AppColors.primary : AppColors.muted;
-    final background = active || complete
-        ? AppColors.primary.withValues(alpha: .1)
-        : AppColors.background;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          height: 34,
-          width: 34,
-          decoration: BoxDecoration(
-            color: background,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(complete ? Icons.check_rounded : icon, color: color),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: color,
-            fontSize: 11,
-            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+            ],
           ),
         ),
-      ],
+      ),
     );
   }
 }

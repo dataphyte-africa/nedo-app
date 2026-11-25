@@ -39,3 +39,30 @@ String formatGmtPlusOne(DateTime value, {bool twelveHour = true}) {
   final period = adjusted.hour >= 12 ? 'PM' : 'AM';
   return '${adjusted.day}/${adjusted.month}/${adjusted.year} $hour:$minute $period';
 }
+
+String formatTimeOfDay(int hour, int minute) {
+  final displayHour = hour % 12 == 0 ? 12 : hour % 12;
+  final period = hour >= 12 ? 'PM' : 'AM';
+  return '$displayHour:${minute.toString().padLeft(2, '0')} $period';
+}
+
+String formatTimeString(String value) {
+  final raw = value.trim();
+  if (raw.isEmpty) return value;
+
+  final parsedDate = parseApiDateTime(raw);
+  if (parsedDate != null && raw.contains(RegExp(r'[-T/]'))) {
+    final adjusted = toGmtPlusOne(parsedDate);
+    return formatTimeOfDay(adjusted.hour, adjusted.minute);
+  }
+
+  final match = RegExp(r'^(\d{1,2}):(\d{2})\s*([aApP][mM])?$').firstMatch(raw);
+  if (match == null) return value;
+
+  var hour = int.tryParse(match.group(1)!) ?? 0;
+  final minute = int.tryParse(match.group(2)!) ?? 0;
+  final period = match.group(3)?.toUpperCase();
+  if (period == 'PM' && hour < 12) hour += 12;
+  if (period == 'AM' && hour == 12) hour = 0;
+  return formatTimeOfDay(hour, minute);
+}

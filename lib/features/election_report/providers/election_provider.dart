@@ -12,9 +12,19 @@ final electionRepositoryProvider = Provider(
 );
 
 final electionsProvider = FutureProvider<List<AppElection>>((ref) async {
-  final elections = await ref.watch(electionRepositoryProvider).elections();
-  unawaited(
-    ref.watch(partyRepositoryProvider).predownloadForActiveElections(elections),
-  );
-  return elections;
+  return ref.watch(electionRepositoryProvider).cycles();
 });
+
+final assignedElectionsProvider = FutureProvider.family<List<AppElection>, int>(
+  (ref, electionCycleId) async {
+    final elections = await ref
+        .watch(electionRepositoryProvider)
+        .assignedElections(electionCycleId: electionCycleId);
+    unawaited(
+      ref
+          .watch(partyRepositoryProvider)
+          .predownloadForActiveElections(elections),
+    );
+    return elections;
+  },
+);

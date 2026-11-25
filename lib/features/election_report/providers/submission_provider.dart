@@ -8,6 +8,7 @@ import '../data/result_submission_repository.dart';
 import '../data/submission_repository.dart';
 import '../models/offline_submission.dart';
 import '../models/result_submission.dart';
+import 'election_provider.dart';
 
 final submissionRepositoryProvider = Provider(
   (ref) => SubmissionRepository(ref.watch(dioClientProvider)),
@@ -17,13 +18,17 @@ final resultSubmissionRepositoryProvider = Provider(
   (ref) => ResultSubmissionRepository(ref.watch(dioClientProvider)),
 );
 
-final resultSubmissionsProvider = FutureProvider<List<ResultSubmission>>((ref) {
+final resultSubmissionsProvider = FutureProvider<List<ResultSubmission>>((
+  ref,
+) async {
   final userId = ref.watch(
     authControllerProvider.select((state) => state.user?.id ?? ''),
   );
+  final cycles = await ref.watch(electionsProvider.future);
+  final firstOpenCycle = cycles.where((cycle) => cycle.isOpen).firstOrNull;
   return ref
       .watch(resultSubmissionRepositoryProvider)
-      .submissions(userId: userId);
+      .submissions(userId: userId, electionCycleId: firstOpenCycle?.id);
 });
 
 final submissionsProvider =
@@ -86,6 +91,10 @@ class SubmissionsController extends StateNotifier<List<OfflineSubmission>> {
     await mark(id, SubmissionStatus.syncing);
     try {
       await _ref.read(submissionRepositoryProvider).submitOffline(submission);
+      final draftKey = submission.payload['_draft_key']?.toString();
+      if (draftKey != null && draftKey.isNotEmpty) {
+        await HiveService.drafts.delete(draftKey);
+      }
       await delete(id);
       _ref.invalidate(dashboardProvider);
       if (submission.type == SubmissionType.electionReport) {
@@ -94,7 +103,11 @@ class SubmissionsController extends StateNotifier<List<OfflineSubmission>> {
         final formType =
             submission.payload['form_type']?.toString() ??
             electionUpdateFormType;
-        _ref.invalidate(incidentSubmissionsProvider(formType));
+        _ref.invalidate(
+          incidentSubmissionsProvider(
+            IncidentSubmissionQuery(formType: formType),
+          ),
+        );
       }
     } catch (error) {
       await mark(id, SubmissionStatus.failed, error: error.toString());

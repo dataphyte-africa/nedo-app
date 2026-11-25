@@ -6,6 +6,8 @@ import '../network/api_exception.dart';
 import '../network/dio_client.dart';
 import '../storage/hive_service.dart';
 
+const resolveStateEndpoint = '/locations/resolve-state';
+
 class LocationService {
   LocationService(this._client);
 
@@ -17,6 +19,35 @@ class LocationService {
       return _parseOptions(response.data);
     } on DioException catch (error) {
       throw _locationException(error, 'Unable to fetch states.');
+    }
+  }
+
+  Future<LocationOption> resolveState({
+    required double latitude,
+    required double longitude,
+  }) async {
+    try {
+      final response = await _client.dio.get(
+        resolveStateEndpoint,
+        queryParameters: {'latitude': latitude, 'longitude': longitude},
+        options: Options(contentType: Headers.jsonContentType),
+      );
+      final body = response.data is Map
+          ? Map<String, dynamic>.from(response.data as Map)
+          : <String, dynamic>{};
+      final data = body['data'];
+      if (data is Map) {
+        final state = LocationOption.fromJson(Map<String, dynamic>.from(data));
+        if (state.id != 0 && state.name.isNotEmpty) return state;
+      }
+      throw const ApiException(
+        'Unable to resolve your state from your location.',
+      );
+    } on DioException catch (error) {
+      throw _locationException(
+        error,
+        'Unable to resolve your state from your location.',
+      );
     }
   }
 

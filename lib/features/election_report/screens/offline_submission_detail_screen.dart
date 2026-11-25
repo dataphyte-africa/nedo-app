@@ -75,9 +75,12 @@ class _OfflineSubmissionDetailsState
     final path = item.type == SubmissionType.electionReport
         ? '/election-report/new'
         : '/incident/new';
-    context.push(
-      Uri(path: path, queryParameters: {'edit': item.id}).toString(),
-    );
+    final queryParameters = <String, String>{'edit': item.id};
+    if (item.type == SubmissionType.incident) {
+      queryParameters['type'] =
+          item.payload['form_type']?.toString() ?? electionUpdateFormType;
+    }
+    context.push(Uri(path: path, queryParameters: queryParameters).toString());
   }
 
   @override

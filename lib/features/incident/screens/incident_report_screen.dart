@@ -1,11 +1,9 @@
-import 'dart:async';
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:go_router/go_router.dart';
-import 'package:path_provider/path_provider.dart';
-import 'package:record/record.dart';
+import 'package:speech_to_text/speech_recognition_result.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../../app/theme.dart';
 import '../../../core/models/location_option.dart';
@@ -14,18 +12,14 @@ import '../../../core/network/error_message.dart';
 import '../../../core/network/queue_decision.dart';
 import '../../../core/services/submission_location_service.dart';
 import '../../../core/storage/hive_service.dart';
-import '../../../core/widgets/app_button.dart';
-import '../../../core/widgets/app_card.dart';
-import '../../../core/widgets/app_dropdown.dart';
 import '../../../core/widgets/app_text_field.dart';
 import '../../../core/widgets/app_toast.dart';
-import '../../../core/widgets/media_picker.dart';
-import '../../../core/widgets/section_header.dart';
 import '../../../core/widgets/submission_confirmation_dialog.dart';
 import '../../../core/widgets/submission_error_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../auth/providers/location_provider.dart';
 import '../../election_report/models/app_election.dart';
+import '../../election_report/data/submission_repository.dart';
 import '../../election_report/models/offline_submission.dart';
 import '../../election_report/providers/election_provider.dart';
 import '../../election_report/providers/submission_provider.dart';
@@ -33,11 +27,20 @@ import '../../home/providers/dashboard_provider.dart';
 import '../models/incident_category.dart';
 import '../providers/incident_category_provider.dart';
 import '../providers/incident_submission_provider.dart';
+import '../widgets/incident_report_components.dart';
+import '../widgets/incident_report_search_sheet.dart';
+import '../widgets/incident_report_stage_header.dart';
+import '../../election_update/widgets/election_update_success_sheet.dart';
 
 class IncidentReportScreen extends ConsumerStatefulWidget {
-  const IncidentReportScreen({super.key, this.offlineSubmissionId});
+  const IncidentReportScreen({
+    super.key,
+    this.offlineSubmissionId,
+    this.reportType = electionUpdateFormType,
+  });
 
   final String? offlineSubmissionId;
+  final String reportType;
 
   @override
   ConsumerState<IncidentReportScreen> createState() =>
@@ -48,28 +51,34 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
   final formKey = GlobalKey<FormState>();
   final description = TextEditingController();
   final incidentTime = TextEditingController();
-  final audioRecorder = AudioRecorder();
+  final speechToText = SpeechToText();
   final media = <String>[];
   int currentStep = 0;
   String? election;
   String locationType = 'Polling Unit';
   String? location;
   String? category;
-  String? audioPath;
-  Timer? recordingTimer;
-  Duration recordingDuration = Duration.zero;
   bool loading = false;
-  bool recordingAudio = false;
+  bool transcribingDescription = false;
+  bool _speechInitialized = false;
+  bool _speechAvailable = false;
+  String _speechBaseText = '';
+  String _speechCommittedText = '';
   bool _suppressDraftWrites = false;
-  String reportType = electionUpdateFormType;
+  late String reportType;
 
   bool get _isEditingOffline => widget.offlineSubmissionId != null;
+
+  bool get _isElectionUpdate => reportType == electionUpdateFormType;
+
+  String get _reportTitle =>
+      _isElectionUpdate ? 'Election update' : 'Report an Incident';
 
   bool get _hasValidCategory {
     final selected = category;
     if (selected == null) return false;
     final options =
-        ref.read(incidentCategoriesProvider).valueOrNull ??
+        ref.read(incidentCategoriesProvider(reportType)).valueOrNull ??
         const <IncidentCategory>[];
     return options.any(
       (option) =>
@@ -85,20 +94,20 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
       location != null &&
       _hasValidCategory &&
       incidentTime.text.trim().isNotEmpty &&
-      description.text.trim().isNotEmpty &&
-      !recordingAudio;
+      _hasValidDescription &&
+      (_isElectionUpdate || media.isNotEmpty);
+
+  bool get _hasValidDescription =>
+      (_isElectionUpdate || description.text.trim().isNotEmpty) &&
+      description.text.trim().length <= 5000;
 
   bool get _canContinue {
     switch (currentStep) {
       case 0:
-        return election != null && _hasValidCategory;
+        return election != null && _hasValidCategory && location != null;
       case 1:
-        return location != null;
+        return incidentTime.text.trim().isNotEmpty && _hasValidDescription;
       case 2:
-        return incidentTime.text.trim().isNotEmpty &&
-            description.text.trim().isNotEmpty &&
-            !recordingAudio;
-      case 3:
         return _canSubmit;
       default:
         return false;
@@ -116,6 +125,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
   @override
   void initState() {
     super.initState();
+    reportType = normalizeElectionReportFormType(widget.reportType);
     _restore();
     incidentTime.addListener(_onFieldChanged);
     description.addListener(_onFieldChanged);
@@ -141,38 +151,23 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
           payload['result_source']?.toString() == 'registration_area'
           ? 'Registration Area'
           : 'Polling Unit',
-      'reportType': payload['form_type'],
+      'reportType': reportType,
       'location': payload['_location_name'],
       'category': payload['category'],
       'incidentTime': payload['incidence_time'],
       'description': payload['description'],
       'media': submission.mediaPaths,
-      'audioPath': payload['_recorded_audio_path'],
     });
   }
 
   void _restoreValues(Map<dynamic, dynamic> draft) {
     election = draft['election'] as String?;
     locationType = draft['locationType'] as String? ?? locationType;
-    reportType = normalizeElectionReportFormType(draft['reportType']);
     location = draft['location'] as String?;
     category = draft['category'] as String?;
     incidentTime.text = draft['incidentTime']?.toString() ?? '';
     description.text = draft['description']?.toString() ?? '';
     media.addAll(List<String>.from(draft['media'] as List? ?? const []));
-    final savedAudioPath = draft['audioPath']?.toString();
-    audioPath =
-        savedAudioPath != null &&
-            savedAudioPath.isNotEmpty &&
-            File(savedAudioPath).existsSync()
-        ? savedAudioPath
-        : null;
-    if (savedAudioPath != null &&
-        savedAudioPath.isNotEmpty &&
-        audioPath == null) {
-      draft['audioPath'] = null;
-      HiveService.drafts.put(_draftKey, draft);
-    }
   }
 
   @override
@@ -183,8 +178,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     description
       ..removeListener(_onFieldChanged)
       ..dispose();
-    recordingTimer?.cancel();
-    audioRecorder.dispose();
+    speechToText.stop();
     super.dispose();
   }
 
@@ -204,7 +198,6 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
       'incidentTime': incidentTime.text,
       'description': description.text,
       'media': media,
-      'audioPath': audioPath,
     });
   }
 
@@ -213,10 +206,16 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     required List<PollingUnit> pollingUnits,
     required List<LocationOption> registrationAreas,
   }) {
-    final electionId = elections
+    final eligibleCycles = _isElectionUpdate
+        ? elections
+        : elections.where((item) => item.isOpen).toList();
+    final selectedCycle = eligibleCycles
         .where((item) => item.name == election)
-        .map((item) => item.id)
         .firstOrNull;
+    final firstOpenCycle = eligibleCycles
+        .where((item) => item.isOpen)
+        .firstOrNull;
+    final electionCycleId = (selectedCycle ?? firstOpenCycle)?.id;
     final pollingUnit = pollingUnits
         .where((item) => item.displayName == location)
         .firstOrNull;
@@ -228,21 +227,21 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
         : registrationArea?.id;
 
     return {
-      if (electionId != null) 'election_id': electionId,
+      if (electionCycleId != null) 'election_cycle_id': electionCycleId,
       'result_source': locationType == 'Polling Unit'
           ? 'polling_unit'
           : 'registration_area',
       if (pollingUnit != null) 'polling_unit_id': pollingUnit.id,
       if (registrationAreaId != null)
         'registration_area_id': registrationAreaId,
-      'category': _apiKey(category ?? ''),
+      'category': category ?? '',
       'form_type': normalizeElectionReportFormType(reportType),
+      '_idempotency_key': generateIdempotencyKey(),
       'description': description.text,
       'incidence_time': incidentTime.text,
+      if (election != null) '_election_cycle_name': election,
       if (election != null) '_election_name': election,
       if (location != null) '_location_name': location,
-      if (audioPath != null && audioPath!.isNotEmpty)
-        '_recorded_audio_path': audioPath,
     };
   }
 
@@ -256,113 +255,118 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
 
   String? _descriptionError(String? value) {
     final text = value?.trim() ?? '';
-    if (text.isEmpty) return 'Required';
-    if (text.length < 10) {
-      return 'Description must be at least 10 characters';
+    if (!_isElectionUpdate && text.isEmpty) {
+      return 'Description is required';
+    }
+    if (text.length > 5000) {
+      return 'Description must not exceed 5000 characters';
     }
     return null;
   }
 
-  Future<void> _resetForm({required bool deleteAudioFile}) async {
-    final previousAudioPath = audioPath;
+  Future<void> _resetForm() async {
     _suppressDraftWrites = true;
-    recordingTimer?.cancel();
     setState(() {
       currentStep = 0;
       election = null;
-      reportType = electionUpdateFormType;
+      reportType = normalizeElectionReportFormType(widget.reportType);
       locationType = 'Polling Unit';
       location = null;
       category = null;
-      audioPath = null;
-      recordingDuration = Duration.zero;
-      recordingAudio = false;
       media.clear();
       incidentTime.clear();
       description.clear();
     });
     try {
       await HiveService.drafts.delete(_draftKey);
-      if (deleteAudioFile) await _deleteAudioFile(previousAudioPath);
     } finally {
       _suppressDraftWrites = false;
     }
   }
 
-  Future<void> _startAudioRecording() async {
-    if (recordingAudio || loading) return;
-    final hasPermission = await audioRecorder.hasPermission();
-    if (!hasPermission) {
-      if (mounted) {
-        AppToast.error(context, 'Microphone permission is required.');
-      }
+  Future<bool> _ensureSpeechRecognition() async {
+    if (_speechInitialized) return _speechAvailable;
+    _speechInitialized = true;
+    _speechAvailable = await speechToText.initialize(
+      onStatus: (status) {
+        if (!mounted || status != 'notListening') return;
+        if (transcribingDescription) {
+          setState(() {
+            transcribingDescription = false;
+            _saveDraft();
+          });
+        }
+      },
+      onError: (error) {
+        if (!mounted) return;
+        setState(() => transcribingDescription = false);
+        AppToast.error(context, 'Speech recognition stopped. Try again.');
+      },
+    );
+    return _speechAvailable;
+  }
+
+  Future<void> _startDescriptionTranscription() async {
+    if (transcribingDescription || loading) return;
+    final available = await _ensureSpeechRecognition();
+    if (!available) {
+      if (!mounted) return;
+      AppToast.error(context, 'Speech recognition is not available.');
       return;
     }
-
-    await _deleteAudioFile(audioPath);
-    if (mounted) {
-      setState(() {
-        audioPath = null;
-        _saveDraft();
-      });
-    }
-
-    final directory = await getApplicationDocumentsDirectory();
-    final path =
-        '${directory.path}/incident_audio_${DateTime.now().microsecondsSinceEpoch}.m4a';
-    await audioRecorder.start(
-      const RecordConfig(encoder: AudioEncoder.aacLc, numChannels: 1),
-      path: path,
+    if (!mounted) return;
+    _speechBaseText = description.text.trim();
+    _speechCommittedText = '';
+    setState(() => transcribingDescription = true);
+    await speechToText.listen(
+      onResult: _onSpeechResult,
+      listenOptions: SpeechListenOptions(
+        listenMode: ListenMode.dictation,
+        partialResults: true,
+        listenFor: const Duration(minutes: 1),
+        pauseFor: const Duration(seconds: 5),
+        autoPunctuation: true,
+      ),
     );
-
-    recordingTimer?.cancel();
-    if (!mounted) return;
+    if (!mounted || speechToText.isListening) return;
     setState(() {
-      recordingAudio = true;
-      recordingDuration = Duration.zero;
-    });
-    recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) return;
-      setState(() {
-        recordingDuration += const Duration(seconds: 1);
-      });
-    });
-  }
-
-  Future<void> _stopAudioRecording() async {
-    if (!recordingAudio) return;
-    final path = await audioRecorder.stop();
-    recordingTimer?.cancel();
-    if (!mounted) return;
-    setState(() {
-      recordingAudio = false;
-      audioPath = path;
-      recordingDuration = Duration.zero;
+      transcribingDescription = false;
       _saveDraft();
     });
   }
 
-  Future<void> _removeAudioRecording() async {
-    await _deleteAudioFile(audioPath);
+  Future<void> _stopDescriptionTranscription() async {
+    await speechToText.stop();
     if (!mounted) return;
     setState(() {
-      audioPath = null;
+      transcribingDescription = false;
       _saveDraft();
     });
   }
 
-  Future<void> _deleteAudioFile(String? path) async {
-    if (path == null || path.isEmpty) return;
-    final file = File(path);
-    if (await file.exists()) {
-      await file.delete();
+  void _onSpeechResult(SpeechRecognitionResult result) {
+    final words = result.recognizedWords.trim();
+    if (words.isEmpty) return;
+    if (result.finalResult) {
+      _speechCommittedText = _joinSpeechText(_speechCommittedText, words);
     }
+    final current = result.finalResult ? '' : words;
+    final transcript = _joinSpeechText(
+      _speechBaseText,
+      _joinSpeechText(_speechCommittedText, current),
+    );
+    description.value = TextEditingValue(
+      text: transcript,
+      selection: TextSelection.collapsed(offset: transcript.length),
+    );
   }
 
-  String _formatDuration(Duration duration) {
-    final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return '$minutes:$seconds';
+  String _joinSpeechText(String first, String second) {
+    final left = first.trim();
+    final right = second.trim();
+    if (left.isEmpty) return right;
+    if (right.isEmpty) return left;
+    return '$left $right';
   }
 
   Future<void> _pickTime() async {
@@ -390,24 +394,25 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
       return;
     }
     if (location == null) {
-      setState(() => currentStep = 1);
+      setState(() => currentStep = 0);
       await showSubmissionErrorDialog(context, 'Select the report location.');
       return;
     }
-    if (recordingAudio) {
-      setState(() => currentStep = 2);
+    if (incidentTime.text.trim().isEmpty || !_hasValidDescription) {
+      setState(() => currentStep = 1);
       await showSubmissionErrorDialog(
         context,
-        'Stop the audio recording before submitting.',
+        _isElectionUpdate
+            ? 'Enter the report time and a valid description.'
+            : 'Enter the report time and a description.',
       );
       return;
     }
-    if (incidentTime.text.trim().isEmpty ||
-        description.text.trim().length < 10) {
+    if (!_isElectionUpdate && media.isEmpty) {
       setState(() => currentStep = 2);
       await showSubmissionErrorDialog(
         context,
-        'Enter the report time and a valid description.',
+        'Add at least one media attachment before submitting.',
       );
       return;
     }
@@ -458,7 +463,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     final hasLocationId =
         payload.containsKey('polling_unit_id') ||
         payload.containsKey('registration_area_id');
-    if (!payload.containsKey('election_id') || !hasLocationId) {
+    if (!payload.containsKey('election_cycle_id') || !hasLocationId) {
       setState(() => loading = false);
       await showSubmissionErrorDialog(
         context,
@@ -511,16 +516,33 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
       userId: user?.id,
     );
     try {
-      await ref
-          .read(submissionRepositoryProvider)
-          .submitIncident(submission.payload, submission.mediaPaths);
-      ref.invalidate(incidentSubmissionsProvider(reportType));
+      final repository = ref.read(submissionRepositoryProvider);
+      if (_isElectionUpdate) {
+        await repository.submitElectionUpdate(
+          submission.payload,
+          submission.mediaPaths,
+        );
+      } else {
+        await repository.submitIncident(
+          submission.payload,
+          submission.mediaPaths,
+        );
+      }
+      ref.invalidate(
+        incidentSubmissionsProvider(
+          IncidentSubmissionQuery(formType: reportType),
+        ),
+      );
       ref.invalidate(dashboardProvider);
       if (mounted) {
-        AppToast.success(context, 'Report submitted.');
-        await _resetForm(deleteAudioFile: true);
+        await _resetForm();
         if (!mounted) return;
-        context.go('/incident');
+        await showReportSuccessSheet(
+          context,
+          reportTitle: _reportTitle,
+          reportLabel: _isElectionUpdate ? null : 'incident',
+        );
+        if (mounted) context.go('/incident');
       }
     } catch (error) {
       if (shouldQueueSubmission(error)) {
@@ -528,9 +550,9 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
         if (mounted) {
           AppToast.info(
             context,
-            'Report queued. You can create another one, and it will upload when you are online.',
+            '$_reportTitle queued. You can create another one, and it will upload when you are online.',
           );
-          await _resetForm(deleteAudioFile: false);
+          await _resetForm();
         }
       } else if (mounted) {
         setState(() => loading = false);
@@ -547,7 +569,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     if (!_canContinue) {
       return;
     }
-    if (currentStep == 2) {
+    if (currentStep == 1) {
       final error = _descriptionError(description.text);
       if (error != null) {
         formKey.currentState?.validate();
@@ -555,16 +577,353 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
         return;
       }
     }
-    if (currentStep < 3) {
+    if (currentStep < 2) {
       setState(() => currentStep += 1);
     }
   }
 
   void _previousStep() {
     if (currentStep == 0) {
+      context.pop();
       return;
     }
     setState(() => currentStep -= 1);
+  }
+
+  Future<void> _selectElection(List<String> names) async {
+    if (names.isEmpty) return;
+    final selected = await showIncidentReportSearchSheet(
+      context,
+      title: 'Select election cycle',
+      searchHint: 'Search election cycle',
+      items: names,
+      selectedValue: election,
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      election = selected;
+      _saveDraft();
+    });
+  }
+
+  Future<void> _selectCategory(List<IncidentCategory> options) async {
+    if (options.isEmpty) return;
+    final labels = options.map((option) => option.label).toList();
+    final selectedLabel = options
+        .where(
+          (option) =>
+              option.value == category ||
+              option.label == category ||
+              option.value == _apiKey(category ?? ''),
+        )
+        .map((option) => option.label)
+        .firstOrNull;
+    final selected = await showIncidentReportSearchSheet(
+      context,
+      title: 'Select incident type',
+      searchHint: 'Search incident',
+      items: labels,
+      selectedValue: selectedLabel,
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      category = options
+          .where((option) => option.label == selected)
+          .map((option) => option.value)
+          .firstOrNull;
+      _saveDraft();
+    });
+  }
+
+  Future<void> _selectLocation(List<String> locations) async {
+    if (locations.isEmpty) return;
+    final isPollingUnit = locationType == 'Polling Unit';
+    final selected = await showIncidentReportSearchSheet(
+      context,
+      title: isPollingUnit ? 'Select polling unit' : 'Select registration area',
+      searchHint: isPollingUnit
+          ? 'Search polling unit'
+          : 'Search registration area',
+      items: locations,
+      selectedValue: location,
+    );
+    if (selected == null || !mounted) return;
+    setState(() {
+      location = selected;
+      _saveDraft();
+    });
+  }
+
+  Widget _stageIntro(String title, String descriptionText) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: TextStyle(
+            color: AppColors.text,
+            fontSize: 29.sp,
+            fontWeight: FontWeight.w700,
+            height: 1.12,
+          ),
+        ),
+        SizedBox(height: 10.h),
+        Text(
+          descriptionText,
+          style: TextStyle(
+            color: AppColors.muted,
+            fontSize: 16.sp,
+            height: 1.45,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildInformationStage({
+    required AsyncValue<List<AppElection>> electionsAsync,
+    required List<String> electionNames,
+    required AsyncValue<List<IncidentCategory>> categoriesAsync,
+    required List<IncidentCategory> categoryOptions,
+    required String? selectedCategoryLabel,
+    required List<String> locations,
+    required AsyncValue<List<PollingUnit>> pollingUnitsAsync,
+    required AsyncValue<List<LocationOption>> registrationAreasAsync,
+    required int? lgaId,
+  }) {
+    return ListView(
+      padding: EdgeInsets.fromLTRB(24.w, 26.h, 24.w, 28.h),
+      children: [
+        _stageIntro(
+          'Incident Information',
+          'Tell us about the incident, what happened, where, and when.',
+        ),
+        SizedBox(height: 28.h),
+        IncidentReportSelectField(
+          label: 'Election cycle',
+          value: election,
+          placeholder: electionsAsync.isLoading
+              ? 'Loading election cycles'
+              : 'Select election cycle',
+          highlighted: true,
+          onTap: electionNames.isEmpty
+              ? null
+              : () => _selectElection(electionNames),
+        ),
+        if (electionsAsync.hasError)
+          _DataRetryButton(
+            label: 'Retry loading election cycles',
+            onPressed: () => ref.invalidate(electionsProvider),
+          ),
+        SizedBox(height: 24.h),
+        Text(
+          'Incident type',
+          style: TextStyle(
+            color: AppColors.text,
+            fontSize: 16.sp,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        SizedBox(height: 8.h),
+        IncidentReportSelectField(
+          label: 'Incident type',
+          value: selectedCategoryLabel,
+          placeholder: categoriesAsync.isLoading
+              ? 'Loading incident types'
+              : 'Select incident',
+          insideLabel: false,
+          onTap: categoryOptions.isEmpty
+              ? null
+              : () => _selectCategory(categoryOptions),
+        ),
+        if (categoriesAsync.hasError)
+          _DataRetryButton(
+            label: 'Retry loading incident types',
+            onPressed: () =>
+                ref.invalidate(incidentCategoriesProvider(reportType)),
+          ),
+        SizedBox(height: 26.h),
+        Text(
+          'Where did the incident occur?',
+          style: TextStyle(
+            color: AppColors.text,
+            fontSize: 20.sp,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        SizedBox(height: 12.h),
+        IncidentLocationToggle(
+          value: locationType,
+          onChanged: (value) => setState(() {
+            locationType = value;
+            location = null;
+            _saveDraft();
+          }),
+        ),
+        SizedBox(height: 24.h),
+        Text(
+          locationType == 'Polling Unit' ? 'Polling unit' : 'Registration area',
+          style: TextStyle(
+            color: AppColors.text,
+            fontSize: 20.sp,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        SizedBox(height: 8.h),
+        IncidentReportSelectField(
+          label: locationType == 'Polling Unit'
+              ? 'Polling unit'
+              : 'Registration area',
+          value: location,
+          placeholder: locationType == 'Polling Unit'
+              ? (pollingUnitsAsync.isLoading
+                    ? 'Loading polling units'
+                    : 'Select unit')
+              : (registrationAreasAsync.isLoading
+                    ? 'Loading registration areas'
+                    : 'Select area'),
+          insideLabel: false,
+          onTap: locations.isEmpty ? null : () => _selectLocation(locations),
+        ),
+        if (pollingUnitsAsync.hasError || registrationAreasAsync.hasError)
+          _DataRetryButton(
+            label: 'Retry loading locations',
+            onPressed: () {
+              ref.invalidate(pollingUnitsProvider(lgaId));
+              ref.invalidate(registrationAreasProvider(lgaId));
+            },
+          ),
+      ],
+    );
+  }
+
+  Widget _buildDetailsStage() {
+    return ListView(
+      padding: EdgeInsets.fromLTRB(24.w, 26.h, 24.w, 28.h),
+      children: [
+        _stageIntro(
+          'Incident Details',
+          'Add the time and a clear description of what happened.',
+        ),
+        SizedBox(height: 28.h),
+        TextFormField(
+          controller: incidentTime,
+          readOnly: true,
+          onTap: _pickTime,
+          validator: (value) =>
+              value == null || value.isEmpty ? 'Required' : null,
+          decoration: InputDecoration(
+            labelText: 'Time of incident',
+            suffixIcon: Icon(Icons.schedule_rounded, size: 21.sp),
+          ),
+        ),
+        SizedBox(height: 22.h),
+        AppTextField(
+          label: 'Incident description',
+          controller: description,
+          required: !_isElectionUpdate,
+          labelAbove: true,
+          maxLines: 7,
+          hintText: 'Describe what happened, where, and who was involved.',
+          suffixIcon: IconButton(
+            tooltip: transcribingDescription
+                ? 'Stop transcription'
+                : 'Transcribe speech',
+            onPressed: transcribingDescription
+                ? _stopDescriptionTranscription
+                : _startDescriptionTranscription,
+            icon: Icon(
+              transcribingDescription
+                  ? Icons.stop_circle_outlined
+                  : Icons.mic_none_rounded,
+              color: transcribingDescription
+                  ? AppColors.danger
+                  : AppColors.primary,
+            ),
+          ),
+          validator: _descriptionError,
+        ),
+        if (transcribingDescription)
+          Padding(
+            padding: EdgeInsets.only(top: 8.h),
+            child: Text(
+              'Listening… speak clearly. Your words will be added to the description.',
+              style: TextStyle(
+                color: AppColors.primary,
+                fontSize: 12.sp,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildReviewStage({required String? selectedCategoryLabel}) {
+    return ListView(
+      padding: EdgeInsets.fromLTRB(24.w, 26.h, 24.w, 28.h),
+      children: [
+        _stageIntro(
+          'Review Your Report',
+          'Review your incident details and evidence for accuracy before submitting.',
+        ),
+        SizedBox(height: 24.h),
+        IncidentReportSelectField(
+          label: 'Election cycle',
+          value: election,
+          placeholder: 'Select election cycle',
+          highlighted: true,
+          onTap: () => setState(() => currentStep = 0),
+        ),
+        SizedBox(height: 16.h),
+        IncidentReviewCard(
+          title: 'Incident Information',
+          onEdit: () => setState(() => currentStep = 0),
+          child: Column(
+            children: [
+              IncidentReviewRow(
+                label: 'Incident type',
+                value: selectedCategoryLabel ?? 'Not selected',
+              ),
+              IncidentReviewRow(
+                label: locationType == 'Polling Unit'
+                    ? 'Polling unit'
+                    : 'Registration area',
+                value: location ?? 'Not selected',
+              ),
+              IncidentReviewRow(label: 'Time', value: incidentTime.text),
+            ],
+          ),
+        ),
+        SizedBox(height: 16.h),
+        IncidentReviewCard(
+          title: 'Incident Description',
+          onEdit: () => setState(() => currentStep = 1),
+          child: Text(
+            description.text.trim().isEmpty
+                ? 'No description provided.'
+                : description.text.trim(),
+            style: TextStyle(
+              color: AppColors.muted,
+              fontSize: 14.sp,
+              height: 1.45,
+            ),
+          ),
+        ),
+        SizedBox(height: 16.h),
+        IncidentSupportingDocuments(
+          media: media,
+          requiredMedia: !_isElectionUpdate,
+          onChanged: (value) => setState(() {
+            media
+              ..clear()
+              ..addAll(value);
+            _saveDraft();
+          }),
+          onEdit: () => setState(() => currentStep = 1),
+        ),
+      ],
+    );
   }
 
   @override
@@ -572,18 +931,31 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     final user = ref.watch(authControllerProvider).user;
     final lgaId = int.tryParse(user?.lgaId ?? '');
     final electionsAsync = ref.watch(electionsProvider);
-    final electionOptions = electionsAsync.valueOrNull ?? const <AppElection>[];
+    final allElectionOptions =
+        electionsAsync.valueOrNull ?? const <AppElection>[];
+    final electionOptions = _isElectionUpdate
+        ? allElectionOptions
+        : allElectionOptions.where((cycle) => cycle.isOpen).toList();
     final electionNames = electionOptions
         .map((election) => election.name)
         .toList();
-    final categoriesAsync = ref.watch(incidentCategoriesProvider);
+    final firstOpenCycle = electionOptions
+        .where((cycle) => cycle.isOpen)
+        .firstOrNull;
+    if (election == null && firstOpenCycle != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || election != null) return;
+        setState(() {
+          election = firstOpenCycle.name;
+          _saveDraft();
+        });
+      });
+    }
+    final categoriesAsync = ref.watch(incidentCategoriesProvider(reportType));
     final categoryOptions =
         (categoriesAsync.valueOrNull ?? const <IncidentCategory>[])
-            .where((category) => category.type == reportType)
+            .where((item) => item.type == reportType)
             .toList();
-    final categoryLabels = categoryOptions
-        .map((category) => category.label)
-        .toList();
     final selectedCategoryLabel = categoryOptions
         .where(
           (option) =>
@@ -594,662 +966,75 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
         .map((option) => option.label)
         .firstOrNull;
     final pollingUnitsAsync = ref.watch(pollingUnitsProvider(lgaId));
-    final pollingUnitNames = (pollingUnitsAsync.valueOrNull ?? const [])
-        .map((unit) => unit.displayName)
-        .toList();
+    final pollingUnitNames =
+        (pollingUnitsAsync.valueOrNull ?? const <PollingUnit>[])
+            .map((unit) => unit.displayName)
+            .toList();
     final registrationAreasAsync = ref.watch(registrationAreasProvider(lgaId));
     final registrationAreaNames =
-        (registrationAreasAsync.valueOrNull ?? const [])
+        (registrationAreasAsync.valueOrNull ?? const <LocationOption>[])
             .map((area) => area.name)
             .toList();
     final locations = locationType == 'Polling Unit'
         ? pollingUnitNames
         : registrationAreaNames;
+
     return Scaffold(
-      appBar: AppBar(
-        title: Text(
-          _isEditingOffline ? 'Edit saved report' : 'Updates/Incidents',
-        ),
-      ),
-      body: Form(
-        key: formKey,
-        onChanged: _saveDraft,
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: _IncidentStepTracker(currentStep: currentStep),
-            ),
-            Expanded(
-              child: IndexedStack(
-                index: currentStep,
-                children: [
-                  _StepScrollView(
-                    children: [
-                      const _DraftNotice(),
-                      const SizedBox(height: 22),
-                      const SectionHeader('Report details'),
-                      const SizedBox(height: 12),
-                      _ReportTypeSelector(
-                        value: reportType,
-                        onChanged: (value) => setState(() {
-                          reportType = value;
-                          category = null;
-                          _saveDraft();
-                        }),
-                      ),
-                      const SizedBox(height: 14),
-                      AppDropdown(
-                        label: electionsAsync.isLoading
-                            ? 'Loading elections'
-                            : 'Select election',
-                        items: electionNames,
-                        value: election,
-                        required: true,
-                        onChanged: electionNames.isEmpty
-                            ? null
-                            : (value) => setState(() {
-                                election = value;
-                                _saveDraft();
-                              }),
-                      ),
-                      if (electionsAsync.hasError)
-                        _DataRetryButton(
-                          label: 'Retry loading elections',
-                          onPressed: () => ref.invalidate(electionsProvider),
-                        ),
-                      const SizedBox(height: 14),
-                      AppDropdown(
-                        label: categoriesAsync.isLoading
-                            ? 'Loading report categories'
-                            : 'Report category',
-                        items: categoryLabels,
-                        value: selectedCategoryLabel,
-                        required: true,
-                        onChanged: categoryLabels.isEmpty
-                            ? null
-                            : (label) => setState(() {
-                                category = categoryOptions
-                                    .where((option) => option.label == label)
-                                    .map((option) => option.value)
-                                    .firstOrNull;
-                                _saveDraft();
-                              }),
-                      ),
-                      if (categoriesAsync.hasError) ...[
-                        const SizedBox(height: 8),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                            onPressed: () =>
-                                ref.invalidate(incidentCategoriesProvider),
-                            icon: const Icon(Icons.refresh_rounded),
-                            label: const Text('Retry loading categories'),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                  _StepScrollView(
-                    children: [
-                      const SectionHeader('Report location'),
-                      const SizedBox(height: 12),
-                      AppDropdown(
-                        label: 'Report location',
-                        items: const ['Polling Unit', 'Registration Area'],
-                        value: locationType,
-                        required: true,
-                        onChanged: (value) => setState(() {
-                          locationType = value ?? locationType;
-                          location = null;
-                          _saveDraft();
-                        }),
-                      ),
-                      const SizedBox(height: 14),
-                      AppDropdown(
-                        label:
-                            (locationType == 'Polling Unit' &&
-                                pollingUnitsAsync.isLoading)
-                            ? 'Loading polling units'
-                            : (locationType == 'Registration Area' &&
-                                  registrationAreasAsync.isLoading)
-                            ? 'Loading registration areas'
-                            : locationType,
-                        items: locations,
-                        value: location,
-                        required: true,
-                        onChanged: locations.isEmpty
-                            ? null
-                            : (value) => setState(() {
-                                location = value;
-                                _saveDraft();
-                              }),
-                      ),
-                      if (pollingUnitsAsync.hasError ||
-                          registrationAreasAsync.hasError)
-                        _DataRetryButton(
-                          label: 'Retry loading locations',
-                          onPressed: () {
-                            ref.invalidate(pollingUnitsProvider(lgaId));
-                            ref.invalidate(registrationAreasProvider(lgaId));
-                          },
-                        ),
-                      const SizedBox(height: 16),
-                      Container(
-                        padding: const EdgeInsets.all(14),
-                        decoration: BoxDecoration(
-                          color: AppColors.primary.withValues(alpha: .06),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(
-                            color: AppColors.primary.withValues(alpha: .12),
-                          ),
-                        ),
-                        child: const Row(
-                          children: [
-                            Icon(Icons.place_rounded, color: AppColors.primary),
-                            SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'Choose where the event happened so the report can be routed correctly.',
-                                style: TextStyle(
-                                  color: AppColors.primaryDark,
-                                  fontWeight: FontWeight.w600,
-                                  height: 1.35,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                  _StepScrollView(
-                    children: [
-                      const SectionHeader('Time and notes'),
-                      const SizedBox(height: 12),
-                      TextFormField(
-                        controller: incidentTime,
-                        readOnly: true,
-                        onTap: _pickTime,
-                        validator: (value) =>
-                            value == null || value.isEmpty ? 'Required' : null,
-                        decoration: const InputDecoration(
-                          labelText: 'Report time *',
-                          suffixIcon: Icon(Icons.schedule_rounded),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      AppTextField(
-                        label: 'Description',
-                        controller: description,
-                        required: true,
-                        maxLines: 6,
-                        validator: _descriptionError,
-                      ),
-                      const SizedBox(height: 18),
-                      _AudioRecorderCard(
-                        audioPath: audioPath,
-                        recording: recordingAudio,
-                        durationLabel: _formatDuration(recordingDuration),
-                        onStart: _startAudioRecording,
-                        onStop: _stopAudioRecording,
-                        onRemove: _removeAudioRecording,
-                      ),
-                    ],
-                  ),
-                  _MediaEvidenceStep(
-                    media: media,
-                    onChanged: (value) => setState(() {
-                      media
-                        ..clear()
-                        ..addAll(value);
-                      _saveDraft();
-                    }),
-                  ),
-                ],
-              ),
-            ),
-            SafeArea(
-              top: false,
-              child: Container(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                decoration: const BoxDecoration(
-                  color: Colors.white,
-                  border: Border(top: BorderSide(color: AppColors.border)),
-                ),
-                child: Row(
-                  children: [
-                    if (currentStep > 0) ...[
-                      Expanded(
-                        child: AppButton(
-                          label: 'Previous',
-                          icon: Icons.arrow_back_rounded,
-                          secondary: true,
-                          onPressed: loading ? null : _previousStep,
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                    ],
-                    Expanded(
-                      child: AppButton(
-                        label: currentStep == 3
-                            ? _isEditingOffline
-                                  ? 'Save changes locally'
-                                  : 'Submit report'
-                            : 'Next',
-                        icon: currentStep == 3
-                            ? _isEditingOffline
-                                  ? Icons.save_rounded
-                                  : Icons.cloud_upload_rounded
-                            : Icons.arrow_forward_rounded,
-                        loading: loading,
-                        onPressed: loading
-                            ? null
-                            : currentStep == 3
-                            ? _submit
-                            : !_canContinue
-                            ? null
-                            : _nextStep,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _StepScrollView extends StatelessWidget {
-  const _StepScrollView({required this.children});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      children: children,
-    );
-  }
-}
-
-class _DraftNotice extends StatelessWidget {
-  const _DraftNotice();
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.warning.withValues(alpha: .1),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.warning.withValues(alpha: .18)),
-      ),
-      child: const Text(
-        'Capture the location, category, and evidence. Drafts stay on this device until submitted.',
-        style: TextStyle(
-          color: Color(0xFF92400E),
-          fontWeight: FontWeight.w600,
-          height: 1.35,
-        ),
-      ),
-    );
-  }
-}
-
-class _ReportTypeSelector extends StatelessWidget {
-  const _ReportTypeSelector({required this.value, required this.onChanged});
-
-  final String value;
-  final ValueChanged<String> onChanged;
-
-  static const _options = [
-    (label: 'Update', value: electionUpdateFormType),
-    (label: 'Incident', value: electionIncidentFormType),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Report type',
-            style: TextStyle(
-              color: AppColors.text,
-              fontWeight: FontWeight.w800,
-              fontSize: 15,
-            ),
-          ),
-          const SizedBox(height: 8),
-          for (final option in _options)
-            InkWell(
-              onTap: () => onChanged(option.value),
-              borderRadius: BorderRadius.circular(12),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Row(
-                  children: [
-                    Icon(
-                      option.value == value
-                          ? Icons.radio_button_checked_rounded
-                          : Icons.radio_button_unchecked_rounded,
-                      color: option.value == value
-                          ? AppColors.primary
-                          : AppColors.muted,
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        option.label,
-                        style: const TextStyle(
-                          color: AppColors.text,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _IncidentStepTracker extends StatelessWidget {
-  const _IncidentStepTracker({required this.currentStep});
-
-  final int currentStep;
-
-  static const _steps = [
-    ('Details', Icons.assignment_rounded),
-    ('Location', Icons.place_rounded),
-    ('Notes', Icons.notes_rounded),
-    ('Media', Icons.perm_media_rounded),
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.border),
-      ),
-      child: Row(
-        children: [
-          for (var index = 0; index < _steps.length; index++) ...[
-            Expanded(
-              child: _TrackerItem(
-                label: _steps[index].$1,
-                icon: _steps[index].$2,
-                active: index == currentStep,
-                complete: index < currentStep,
-              ),
-            ),
-            if (index != _steps.length - 1)
-              Container(
-                width: 18,
-                height: 2,
-                color: index < currentStep
-                    ? AppColors.primary
-                    : AppColors.border,
-              ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _TrackerItem extends StatelessWidget {
-  const _TrackerItem({
-    required this.label,
-    required this.icon,
-    required this.active,
-    required this.complete,
-  });
-
-  final String label;
-  final IconData icon;
-  final bool active;
-  final bool complete;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = active || complete ? AppColors.primary : AppColors.muted;
-    final background = active || complete
-        ? AppColors.primary.withValues(alpha: .1)
-        : AppColors.background;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          height: 34,
-          width: 34,
-          decoration: BoxDecoration(
-            color: background,
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: Icon(complete ? Icons.check_rounded : icon, color: color),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: color,
-            fontSize: 11,
-            fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _AudioRecorderCard extends StatelessWidget {
-  const _AudioRecorderCard({
-    required this.audioPath,
-    required this.recording,
-    required this.durationLabel,
-    required this.onStart,
-    required this.onStop,
-    required this.onRemove,
-  });
-
-  final String? audioPath;
-  final bool recording;
-  final String durationLabel;
-  final VoidCallback onStart;
-  final VoidCallback onStop;
-  final VoidCallback onRemove;
-
-  @override
-  Widget build(BuildContext context) {
-    final hasAudio = audioPath != null && audioPath!.isNotEmpty;
-    final fileName = hasAudio ? audioPath!.split('/').last : null;
-
-    return AppCard(
-      padding: const EdgeInsets.all(14),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                height: 42,
-                width: 42,
-                decoration: BoxDecoration(
-                  color: recording
-                      ? AppColors.danger.withValues(alpha: .1)
-                      : AppColors.primary.withValues(alpha: .1),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(
-                  recording ? Icons.mic_rounded : Icons.mic_none_rounded,
-                  color: recording ? AppColors.danger : AppColors.primary,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  recording ? 'Recording $durationLabel' : 'Audio note',
-                  style: const TextStyle(
-                    color: AppColors.text,
-                    fontWeight: FontWeight.w900,
-                  ),
-                ),
-              ),
-              IconButton.filledTonal(
-                tooltip: recording ? 'Stop recording' : 'Record audio',
-                onPressed: recording
-                    ? onStop
-                    : hasAudio
-                    ? null
-                    : onStart,
-                icon: Icon(recording ? Icons.stop_rounded : Icons.mic_rounded),
-              ),
-            ],
-          ),
-          if (hasAudio) ...[
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: Chip(
-                    avatar: const Icon(Icons.audiotrack_rounded, size: 18),
-                    label: Text(fileName!, overflow: TextOverflow.ellipsis),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Remove audio',
-                  onPressed: onRemove,
-                  icon: const Icon(Icons.delete_outline_rounded),
-                ),
-              ],
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _MediaEvidenceStep extends StatelessWidget {
-  const _MediaEvidenceStep({required this.media, required this.onChanged});
-
-  final List<String> media;
-  final ValueChanged<List<String>> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      children: [
-        Row(
-          children: [
-            Container(
-              height: 44,
-              width: 44,
-              decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: .1),
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: const Icon(
-                Icons.perm_media_rounded,
-                color: AppColors.primary,
-              ),
-            ),
-            const SizedBox(width: 12),
-            const Expanded(child: SectionHeader('Media evidence')),
-          ],
-        ),
-        const SizedBox(height: 14),
-        Container(
-          width: double.infinity,
-          constraints: const BoxConstraints(minHeight: 360),
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: AppColors.border),
-          ),
+      backgroundColor: const Color(0xFFF8FAFC),
+      body: SafeArea(
+        child: Form(
+          key: formKey,
+          onChanged: _saveDraft,
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 22,
+              Padding(
+                padding: EdgeInsets.fromLTRB(24.w, 14.h, 24.w, 0),
+                child: IncidentReportStageHeader(
+                  title: _reportTitle,
+                  step: currentStep + 1,
+                  totalSteps: 3,
+                  onBack: _previousStep,
                 ),
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: .06),
-                  borderRadius: BorderRadius.circular(18),
-                  border: Border.all(
-                    color: AppColors.primary.withValues(alpha: .14),
-                  ),
-                ),
-                child: const Column(
+              ),
+              Expanded(
+                child: IndexedStack(
+                  index: currentStep,
                   children: [
-                    Icon(
-                      Icons.add_a_photo_rounded,
-                      color: AppColors.primary,
-                      size: 42,
+                    _buildInformationStage(
+                      electionsAsync: electionsAsync,
+                      electionNames: electionNames,
+                      categoriesAsync: categoriesAsync,
+                      categoryOptions: categoryOptions,
+                      selectedCategoryLabel: selectedCategoryLabel,
+                      locations: locations,
+                      pollingUnitsAsync: pollingUnitsAsync,
+                      registrationAreasAsync: registrationAreasAsync,
+                      lgaId: lgaId,
                     ),
-                    SizedBox(height: 10),
-                    Text(
-                      'Take or add photos and videos',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: AppColors.text,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    SizedBox(height: 6),
-                    Text(
-                      'Add clear evidence before submitting. Each file can be up to 20MB.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: AppColors.muted, height: 1.35),
+                    _buildDetailsStage(),
+                    _buildReviewStage(
+                      selectedCategoryLabel: selectedCategoryLabel,
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 18),
-              MediaPicker(
-                paths: media,
-                maxMb: 20,
-                allowVideo: true,
-                onChanged: onChanged,
+              IncidentReportActionBar(
+                onPrevious: _previousStep,
+                onPrimary: currentStep == 2 ? _submit : _nextStep,
+                primaryLabel: currentStep == 2
+                    ? (_isEditingOffline ? 'Save changes' : 'Submit Report')
+                    : 'Save & continue',
+                primaryLoading: loading,
+                primaryEnabled: loading
+                    ? false
+                    : currentStep == 2
+                    ? _canSubmit
+                    : _canContinue,
               ),
-              if (media.isEmpty) ...[
-                const SizedBox(height: 24),
-                const Center(
-                  child: Text(
-                    'No media attached yet',
-                    style: TextStyle(
-                      color: AppColors.muted,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
             ],
           ),
         ),
-      ],
+      ),
     );
   }
 }

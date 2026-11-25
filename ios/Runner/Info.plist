@@ -30,6 +30,8 @@
 	<string>NEDO uses Face ID to securely unlock your account.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>NEDO needs microphone access to record report audio notes.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>NEDO uses speech recognition to turn your spoken note into an editable incident description.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>NEDO uses your location to verify where reports and election results are submitted.</string>
 	<key>NSCameraUsageDescription</key>

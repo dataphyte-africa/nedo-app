@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
+import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:video_player/video_player.dart';
 
 import '../../../app/theme.dart';
 import '../../../core/utils/app_date_time.dart';
-import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/empty_state.dart';
-import '../../../core/widgets/section_header.dart';
 import '../models/incident_submission.dart';
 
 class IncidentDetailScreen extends StatelessWidget {
@@ -18,99 +17,301 @@ class IncidentDetailScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final item = submission;
     return Scaffold(
-      appBar: AppBar(title: const Text('Report Details')),
-      body: item == null
-          ? const Center(
-              child: EmptyState(
-                icon: Icons.report_rounded,
-                title: 'Report details unavailable',
-              ),
-            )
-          : ListView(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-              children: [
-                AppCard(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _titleCase(
-                          item.category.isEmpty
-                              ? 'Updates/Incidents'
-                              : item.category,
-                        ),
-                        style: const TextStyle(
-                          color: AppColors.text,
-                          fontWeight: FontWeight.w900,
-                          fontSize: 18,
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      _DetailRow(label: 'Submission ID', value: '${item.id}'),
-                      _DetailRow(
-                        label: 'Election',
-                        value: _titleCase(
-                          item.electionName.isEmpty
-                              ? 'Election'
-                              : item.electionName,
-                        ),
-                      ),
-                      _DetailRow(
-                        label: 'Submitted',
-                        value: item.createdAt == null
-                            ? '-'
-                            : _formatDate(item.createdAt!),
-                      ),
-                      _DetailRow(
-                        label: 'Report time',
-                        value: item.incidenceTime.isEmpty
-                            ? '-'
-                            : item.incidenceTime,
-                      ),
-                      _DetailRow(
-                        label: 'Source',
-                        value: _sourceLabel(item.resultSource),
-                      ),
-                    ],
-                  ),
+      backgroundColor: const Color(0xFFF8FAFC),
+      body: SafeArea(
+        child: item == null
+            ? const Center(
+                child: EmptyState(
+                  icon: Icons.report_rounded,
+                  title: 'Report details unavailable',
                 ),
-                const SizedBox(height: 16),
-                const SectionHeader('Description'),
-                const SizedBox(height: 10),
-                AppCard(
-                  child: Text(
-                    item.description.trim().isEmpty
-                        ? 'No description provided.'
-                        : item.description.trim(),
-                    style: const TextStyle(
-                      color: AppColors.text,
-                      height: 1.45,
-                      fontWeight: FontWeight.w600,
+              )
+            : Column(
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(48.w, 18.h, 48.w, 0),
+                    child: _IncidentDetailHeader(
+                      onBack: () => Navigator.of(context).pop(),
                     ),
                   ),
-                ),
-                if (item.mediaUrls.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  const SectionHeader('Evidence'),
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: [
-                      for (final url in item.mediaUrls) _RemoteMedia(url: url),
-                    ],
+                  Expanded(
+                    child: ListView(
+                      padding: EdgeInsets.fromLTRB(24.w, 68.h, 24.w, 28.h),
+                      children: [
+                        _IncidentCycleCard(
+                          cycle: item.electionCycle.isEmpty
+                              ? 'Election cycle unavailable'
+                              : item.electionCycle,
+                        ),
+                        SizedBox(height: 32.h),
+                        _IncidentInfoCard(item: item),
+                        SizedBox(height: 18.h),
+                        _IncidentDescriptionCard(description: item.description),
+                        if (item.mediaUrls.isNotEmpty) ...[
+                          SizedBox(height: 18.h),
+                          _IncidentSupportingDocuments(media: item.mediaUrls),
+                        ],
+                      ],
+                    ),
                   ),
                 ],
-              ],
+              ),
+      ),
+    );
+  }
+}
+
+class _IncidentDetailHeader extends StatelessWidget {
+  const _IncidentDetailHeader({required this.onBack});
+
+  final VoidCallback onBack;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(16.r),
+          child: InkWell(
+            onTap: onBack,
+            borderRadius: BorderRadius.circular(16.r),
+            child: Container(
+              width: 82.w,
+              height: 82.w,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(16.r),
+                border: Border.all(color: const Color(0xFFE5E7EB)),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x0D0F172A),
+                    blurRadius: 12,
+                    offset: Offset(0, 5),
+                  ),
+                ],
+              ),
+              child: Icon(Icons.chevron_left_rounded, size: 36.sp),
             ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            'Report details',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: AppColors.text,
+              fontSize: 26.sp,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        SizedBox(width: 82.w),
+      ],
+    );
+  }
+}
+
+class _IncidentCycleCard extends StatelessWidget {
+  const _IncidentCycleCard({required this.cycle});
+
+  final String cycle;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.fromLTRB(14.w, 17.h, 14.w, 18.h),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18.r),
+        border: Border.all(color: const Color(0xFFB9E5F8), width: 1.5),
+        boxShadow: const [
+          BoxShadow(color: Color(0x102BA7DB), blurRadius: 3, spreadRadius: 1),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Election cycle',
+            style: TextStyle(color: AppColors.muted, fontSize: 16.sp),
+          ),
+          SizedBox(height: 8.h),
+          Text(
+            cycle,
+            style: TextStyle(
+              color: AppColors.text,
+              fontSize: 18.sp,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _IncidentInfoCard extends StatelessWidget {
+  const _IncidentInfoCard({required this.item});
+
+  final IncidentSubmission item;
+
+  @override
+  Widget build(BuildContext context) {
+    final type = item.incidentTypeLabel.trim().isNotEmpty
+        ? item.incidentTypeLabel
+        : item.category;
+    return _IncidentDetailCard(
+      title: 'Incident Information',
+      children: [
+        _IncidentInfoRow(
+          label: 'Incident type',
+          value: _titleCase(type.isEmpty ? 'Incident' : type),
+        ),
+        _IncidentInfoRow(
+          label: item.locationLevel.isEmpty ? 'Location' : item.locationLevel,
+          value: item.locationName.isEmpty ? '-' : item.locationName,
+        ),
+        _IncidentInfoRow(
+          label: 'Time',
+          value: item.incidenceTime.isEmpty
+              ? '-'
+              : _incidentTime(item.incidenceTime),
+        ),
+      ],
+    );
+  }
+}
+
+class _IncidentDescriptionCard extends StatelessWidget {
+  const _IncidentDescriptionCard({required this.description});
+
+  final String description;
+
+  @override
+  Widget build(BuildContext context) {
+    return _IncidentDetailCard(
+      title: 'Incident Description',
+      children: [
+        Text(
+          description.trim().isEmpty
+              ? 'No description provided.'
+              : description.trim(),
+          style: TextStyle(
+            color: AppColors.muted,
+            fontSize: 16.sp,
+            height: 1.45,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _IncidentSupportingDocuments extends StatelessWidget {
+  const _IncidentSupportingDocuments({required this.media});
+
+  final List<String> media;
+
+  @override
+  Widget build(BuildContext context) {
+    final width = (MediaQuery.sizeOf(context).width - 48.w - 12.w) / 2;
+    return _IncidentDetailCard(
+      title: 'Supporting document',
+      children: [
+        Wrap(
+          spacing: 12.w,
+          runSpacing: 12.h,
+          children: [
+            for (final url in media)
+              SizedBox(
+                width: width,
+                child: _RemoteMedia(url: url, showFileName: true),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _IncidentDetailCard extends StatelessWidget {
+  const _IncidentDetailCard({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: EdgeInsets.fromLTRB(14.w, 18.h, 14.w, 18.h),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18.r),
+        border: Border.all(color: const Color(0xFFE1E5EA)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              color: AppColors.primaryDark,
+              fontSize: 19.sp,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          SizedBox(height: 20.h),
+          ...children,
+        ],
+      ),
+    );
+  }
+}
+
+class _IncidentInfoRow extends StatelessWidget {
+  const _IncidentInfoRow({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: 22.h),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(color: AppColors.muted, fontSize: 17.sp),
+            ),
+          ),
+          SizedBox(width: 12.w),
+          Flexible(
+            child: Text(
+              value,
+              textAlign: TextAlign.right,
+              style: TextStyle(
+                color: AppColors.text,
+                fontSize: 17.sp,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
 
 class _RemoteMedia extends StatelessWidget {
-  const _RemoteMedia({required this.url});
+  const _RemoteMedia({required this.url, this.showFileName = false});
 
   final String url;
+  final bool showFileName;
 
   bool get _isVideo {
     final path = Uri.tryParse(url)?.path.toLowerCase() ?? url.toLowerCase();
@@ -181,51 +382,73 @@ class _RemoteMedia extends StatelessWidget {
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
         onTap: () => _showPreview(context),
-        child: Ink(
-          width: 108,
-          height: 108,
+        child: Container(
+          width: showFileName ? double.infinity : 108,
+          padding: showFileName ? const EdgeInsets.all(4) : EdgeInsets.zero,
           decoration: BoxDecoration(
-            color: AppColors.background,
+            color: Colors.white,
             border: Border.all(color: AppColors.border),
             borderRadius: BorderRadius.circular(14),
           ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(13),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (_isAudio)
-                  const _AudioThumbnail()
-                else if (_isVideo)
-                  _RemoteVideoThumbnail(url: url)
-                else
-                  Image.network(
-                    url,
-                    fit: BoxFit.cover,
-                    loadingBuilder: (context, child, progress) =>
-                        progress == null
-                        ? child
-                        : const Center(child: CircularProgressIndicator()),
-                    errorBuilder: (_, __, ___) => const Icon(
-                      Icons.broken_image_outlined,
-                      color: AppColors.muted,
-                    ),
-                  ),
-                const Positioned(
-                  right: 6,
-                  bottom: 6,
-                  child: CircleAvatar(
-                    radius: 13,
-                    backgroundColor: Colors.black54,
-                    child: Icon(
-                      Icons.open_in_full_rounded,
-                      color: Colors.white,
-                      size: 14,
-                    ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(11),
+                child: SizedBox(
+                  width: double.infinity,
+                  height: showFileName ? 128 : 108,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (_isAudio)
+                        const _AudioThumbnail()
+                      else if (_isVideo)
+                        _RemoteVideoThumbnail(url: url)
+                      else
+                        Image.network(
+                          url,
+                          fit: BoxFit.cover,
+                          loadingBuilder: (context, child, progress) =>
+                              progress == null
+                              ? child
+                              : const Center(
+                                  child: CircularProgressIndicator(),
+                                ),
+                          errorBuilder: (_, __, ___) => const Icon(
+                            Icons.broken_image_outlined,
+                            color: AppColors.muted,
+                          ),
+                        ),
+                      const Positioned(
+                        right: 6,
+                        bottom: 6,
+                        child: CircleAvatar(
+                          radius: 13,
+                          backgroundColor: Colors.black54,
+                          child: Icon(
+                            Icons.open_in_full_rounded,
+                            color: Colors.white,
+                            size: 14,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
+              ),
+              if (showFileName)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(6, 7, 6, 5),
+                  child: Text(
+                    _mediaFileName(url),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: AppColors.text, fontSize: 13.sp),
+                  ),
+                ),
+            ],
           ),
         ),
       ),
@@ -554,53 +777,14 @@ class _MediaError extends StatelessWidget {
   }
 }
 
-class _DetailRow extends StatelessWidget {
-  const _DetailRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: Text(
-              label,
-              style: const TextStyle(
-                color: AppColors.muted,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            flex: 2,
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              style: const TextStyle(
-                color: AppColors.text,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+String _incidentTime(String value) {
+  return formatTimeString(value);
 }
 
-String _formatDate(DateTime value) {
-  return formatGmtPlusOne(value);
-}
-
-String _sourceLabel(String value) {
-  final normalized = value.replaceAll('_', ' ').trim();
-  return normalized.isEmpty ? 'Report source' : _titleCase(normalized);
+String _mediaFileName(String path) {
+  final uri = Uri.tryParse(path);
+  final name = uri?.pathSegments.lastOrNull ?? path.split('/').last;
+  return name.isEmpty ? 'media' : name;
 }
 
 String _titleCase(String value) {

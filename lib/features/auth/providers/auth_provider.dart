@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/network/dio_client.dart';
@@ -7,6 +5,7 @@ import '../../../core/storage/hive_service.dart';
 import '../../../core/storage/shared_prefs_service.dart';
 import '../data/auth_repository.dart';
 import '../models/app_user.dart';
+import '../../profile/models/bank_account_details.dart';
 
 final Provider<DioClient> dioClientProvider = Provider<DioClient>(
   (ref) => DioClient(
@@ -131,6 +130,18 @@ class AuthController extends StateNotifier<AuthState> {
     }
   }
 
+  Future<void> setBankAccount(BankAccountDetails bankAccount) async {
+    final currentUser = state.user;
+    if (currentUser == null) return;
+
+    final user = currentUser.copyWith(bankAccount: bankAccount);
+    final token = SharedPrefsService.token;
+    if (token != null) {
+      await SharedPrefsService.saveSession(token, user);
+    }
+    state = state.copyWith(user: user);
+  }
+
   Future<void> logout() async {
     try {
       await _repository.logout();
@@ -141,15 +152,11 @@ class AuthController extends StateNotifier<AuthState> {
     state = state.copyWith(clearUser: true);
   }
 
-  Future<void> deleteAccount() async {
+  Future<void> deleteAccount({required String password}) async {
     final token = SharedPrefsService.token;
-    if (token != null) {
-      unawaited(
-        _repository.deleteAccount(token: token).catchError((Object _) {
-          // Account deletion continues on the server independently of logout.
-        }),
-      );
-    }
+    if (token == null) return;
+
+    await _repository.deleteAccount(token: token, password: password);
 
     try {
       await HiveService.clearAllLocalData();

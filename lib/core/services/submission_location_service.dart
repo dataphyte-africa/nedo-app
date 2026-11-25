@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../network/api_exception.dart';
@@ -20,7 +21,20 @@ class SubmissionCoordinates {
 class SubmissionLocationService {
   const SubmissionLocationService();
 
+  // Browser-only preview fallback. The local web build enables this with
+  // --dart-define=USE_WEB_LOCATION_FALLBACK=true so onboarding can be tested
+  // without device GPS permissions. Native builds always use real GPS.
+  static const _useWebFallback = bool.fromEnvironment(
+    'USE_WEB_LOCATION_FALLBACK',
+  );
+  static const _previewCoordinates = SubmissionCoordinates(
+    latitude: 8.4966,
+    longitude: 4.5421,
+  );
+
   Future<SubmissionCoordinates> currentCoordinates() async {
+    if (kIsWeb && _useWebFallback) return _previewCoordinates;
+
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw const ApiException('Turn on location services before submitting.');
     }

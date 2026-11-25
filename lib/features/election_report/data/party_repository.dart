@@ -17,7 +17,7 @@ class PartyRepository {
     await Future.wait(
       elections.where((election) => election.isActive).map((election) async {
         try {
-          await parties(election.id);
+          await parties(election.electionId ?? election.id);
         } on ApiException {
           // A failed election must not prevent the remaining party lists from
           // being downloaded. The election-specific provider can retry later.
@@ -28,7 +28,13 @@ class PartyRepository {
 
   Future<List<Party>> parties(int electionId) async {
     try {
-      final response = await _client.dio.get('/elections/$electionId/parties');
+      final response = await _client.dio.get(
+        '/elections/$electionId/parties',
+        options: Options(
+          contentType: Headers.jsonContentType,
+          headers: {'Accept': 'application/json'},
+        ),
+      );
       final parties = _parseParties(response.data);
       await HiveService.saveParties(electionId, parties);
       return parties;

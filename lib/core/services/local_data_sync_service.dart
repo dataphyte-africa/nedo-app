@@ -82,12 +82,19 @@ class LocalDataSyncService {
         _ref.refresh(statesProvider.future),
         if (stateId != null) _ref.refresh(lgasProvider(stateId).future),
         _ref.refresh(electionsProvider.future),
-        _ref.refresh(incidentCategoriesProvider.future),
+        _ref.refresh(incidentCategoriesProvider(electionUpdateFormType).future),
         _ref.refresh(
-          incidentSubmissionsProvider(electionUpdateFormType).future,
+          incidentCategoriesProvider(electionIncidentFormType).future,
         ),
         _ref.refresh(
-          incidentSubmissionsProvider(electionIncidentFormType).future,
+          incidentSubmissionsProvider(
+            const IncidentSubmissionQuery(formType: electionUpdateFormType),
+          ).future,
+        ),
+        _ref.refresh(
+          incidentSubmissionsProvider(
+            const IncidentSubmissionQuery(formType: electionIncidentFormType),
+          ).future,
         ),
         _ref.refresh(resultSubmissionsProvider.future),
         _ref.refresh(dashboardProvider.future),

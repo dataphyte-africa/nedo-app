@@ -3,11 +3,13 @@ import '../../../core/utils/app_date_time.dart';
 class DashboardData {
   const DashboardData({
     required this.contributor,
+    this.observationArea,
     required this.stats,
     required this.recentSubmissions,
   });
 
   final DashboardContributor contributor;
+  final DashboardObservationArea? observationArea;
   final DashboardStats stats;
   final List<DashboardSubmission> recentSubmissions;
 
@@ -16,6 +18,11 @@ class DashboardData {
       contributor: DashboardContributor.fromJson(
         Map<String, dynamic>.from(json['contributor'] as Map? ?? const {}),
       ),
+      observationArea: json['observation_area'] is Map
+          ? DashboardObservationArea.fromJson(
+              Map<String, dynamic>.from(json['observation_area'] as Map),
+            )
+          : null,
       stats: DashboardStats.fromJson(
         Map<String, dynamic>.from(json['stats'] as Map? ?? const {}),
       ),
@@ -30,6 +37,44 @@ class DashboardData {
   }
 }
 
+class DashboardObservationArea {
+  const DashboardObservationArea({
+    required this.level,
+    required this.id,
+    required this.name,
+    required this.state,
+    required this.stateId,
+    required this.lga,
+    required this.lgaId,
+    required this.registrationArea,
+    required this.registrationAreaId,
+  });
+
+  final String level;
+  final int id;
+  final String name;
+  final String state;
+  final int? stateId;
+  final String lga;
+  final int? lgaId;
+  final String registrationArea;
+  final int? registrationAreaId;
+
+  factory DashboardObservationArea.fromJson(Map<String, dynamic> json) {
+    return DashboardObservationArea(
+      level: json['level']?.toString() ?? '',
+      id: _intValue(json['id']),
+      name: json['name']?.toString() ?? '',
+      state: json['state']?.toString() ?? '',
+      stateId: _nullableInt(json['state_id']),
+      lga: json['lga']?.toString() ?? '',
+      lgaId: _nullableInt(json['lga_id']),
+      registrationArea: json['registration_area']?.toString() ?? '',
+      registrationAreaId: _nullableInt(json['registration_area_id']),
+    );
+  }
+}
+
 class DashboardContributor {
   const DashboardContributor({
     required this.name,
@@ -40,6 +85,7 @@ class DashboardContributor {
     required this.lga,
     required this.registrationArea,
     required this.pollingUnit,
+    this.profileImageUrl,
   });
 
   final String name;
@@ -50,6 +96,7 @@ class DashboardContributor {
   final String lga;
   final String registrationArea;
   final String pollingUnit;
+  final String? profileImageUrl;
 
   factory DashboardContributor.fromJson(Map<String, dynamic> json) {
     return DashboardContributor(
@@ -63,6 +110,9 @@ class DashboardContributor {
       pollingUnit: _locationName(
         json['polling_unit'] ?? json['polling_unit_name'],
       ),
+      profileImageUrl: _nullableString(
+        json['profile_image_url'] ?? json['profileImageUrl'],
+      ),
     );
   }
 }
@@ -75,6 +125,11 @@ String _locationName(Object? value) {
     return name.isNotEmpty ? name : code;
   }
   return value?.toString() ?? '';
+}
+
+String? _nullableString(Object? value) {
+  final normalized = value?.toString().trim() ?? '';
+  return normalized.isEmpty ? null : normalized;
 }
 
 class DashboardStats {
@@ -108,6 +163,8 @@ class DashboardStats {
 }
 
 int _intValue(Object? value) => int.tryParse(value?.toString() ?? '') ?? 0;
+
+int? _nullableInt(Object? value) => int.tryParse(value?.toString() ?? '');
 
 class DashboardSubmission {
   const DashboardSubmission({
