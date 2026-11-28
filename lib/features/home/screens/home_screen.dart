@@ -173,7 +173,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     ),
     HomeReportOption(
       title: 'Incident Reports',
-      subtitle: 'Report electoral irregularities.',
+      subtitle: 'Report anything unusual during voting.',
       iconAsset: 'assets/images/home/report_icons/incident_report.png',
       onTap: () => _openIncidentForm(context, electionIncidentFormType),
     ),
@@ -181,7 +181,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       title: 'Election Results',
       subtitle: 'Submit polling-unit results.',
       iconAsset: 'assets/images/home/report_icons/election_result.png',
-      onTap: () => context.go('/election-report/new'),
+      onTap: () => context.push('/election-report/new'),
     ),
     HomeReportOption(
       title: 'Post-Election Update',
@@ -192,7 +192,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   ];
 
   void _openIncidentForm(BuildContext context, String formType) {
-    context.go(
+    context.push(
       Uri(
         path: '/incident/new',
         queryParameters: {'type': formType},

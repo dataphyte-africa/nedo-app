@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
 import 'package:image_picker/image_picker.dart';
@@ -8,7 +9,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../../app/theme.dart';
 import '../../../core/widgets/app_toast.dart';
 
-class ElectionUpdateEvidencePicker extends StatelessWidget {
+class ElectionUpdateEvidencePicker extends StatefulWidget {
   const ElectionUpdateEvidencePicker({
     super.key,
     required this.path,
@@ -17,6 +18,34 @@ class ElectionUpdateEvidencePicker extends StatelessWidget {
 
   final String? path;
   final ValueChanged<String?> onChanged;
+
+  @override
+  State<ElectionUpdateEvidencePicker> createState() =>
+      _ElectionUpdateEvidencePickerState();
+}
+
+class _ElectionUpdateEvidencePickerState
+    extends State<ElectionUpdateEvidencePicker> {
+  @override
+  void initState() {
+    super.initState();
+    _recoverLostData();
+  }
+
+  Future<void> _recoverLostData() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      final response = await ImagePicker().retrieveLostData();
+      if (!mounted || widget.path != null) return;
+      if (response.file != null) {
+        await _savePickedFile(response.file!);
+      } else if (response.exception != null) {
+        AppToast.error(context, 'Unable to recover the captured evidence.');
+      }
+    } catch (_) {
+      // Lost-data recovery is Android-only and must not block the form.
+    }
+  }
 
   Future<void> _pick(BuildContext context) async {
     final picker = ImagePicker();
@@ -62,32 +91,41 @@ class ElectionUpdateEvidencePicker extends StatelessWidget {
     if (source == null) return;
 
     try {
-      final picked = await picker.pickImage(source: source, imageQuality: 82);
+      final picked = await picker.pickImage(
+        source: source,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 75,
+        requestFullMetadata: false,
+      );
       if (picked == null) return;
-      if (await picked.length() > 5 * 1024 * 1024) {
-        if (context.mounted) {
-          AppToast.error(context, 'Evidence must be 5MB or smaller.');
-        }
-        return;
-      }
-      final documents = await getApplicationDocumentsDirectory();
-      final uploads = Directory('${documents.path}/media_uploads');
-      if (!await uploads.exists()) await uploads.create(recursive: true);
-      final extension = picked.name.contains('.')
-          ? '.${picked.name.split('.').last}'
-          : '.jpg';
-      final target =
-          '${uploads.path}/election_update_${DateTime.now().microsecondsSinceEpoch}$extension';
-      final saved = await File(picked.path).copy(target);
-      onChanged(saved.path);
+      await _savePickedFile(picked);
     } catch (_) {
       if (context.mounted) AppToast.error(context, 'Unable to add evidence.');
     }
   }
 
+  Future<void> _savePickedFile(XFile picked) async {
+    if (!mounted) return;
+    if (await picked.length() > 5 * 1024 * 1024) {
+      if (mounted) AppToast.error(context, 'Evidence must be 5MB or smaller.');
+      return;
+    }
+    final documents = await getApplicationDocumentsDirectory();
+    final uploads = Directory('${documents.path}/media_uploads');
+    if (!await uploads.exists()) await uploads.create(recursive: true);
+    final extension = picked.name.contains('.')
+        ? '.${picked.name.split('.').last}'
+        : '.jpg';
+    final target =
+        '${uploads.path}/election_update_${DateTime.now().microsecondsSinceEpoch}$extension';
+    final saved = await File(picked.path).copy(target);
+    if (mounted) widget.onChanged(saved.path);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final fileName = path?.split('/').last;
+    final fileName = widget.path?.split('/').last;
     return Container(
       padding: EdgeInsets.fromLTRB(10.w, 9.h, 10.w, 9.h),
       decoration: BoxDecoration(
@@ -105,8 +143,10 @@ class ElectionUpdateEvidencePicker extends StatelessWidget {
               borderRadius: BorderRadius.circular(10.r),
             ),
             child: Icon(
-              path == null ? Icons.note_add_outlined : Icons.check_rounded,
-              color: path == null ? AppColors.muted : AppColors.success,
+              widget.path == null
+                  ? Icons.note_add_outlined
+                  : Icons.check_rounded,
+              color: widget.path == null ? AppColors.muted : AppColors.success,
               size: 19.sp,
             ),
           ),
@@ -116,7 +156,7 @@ class ElectionUpdateEvidencePicker extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  path == null ? 'Upload Evidence' : 'Evidence attached',
+                  widget.path == null ? 'Upload Evidence' : 'Evidence attached',
                   style: TextStyle(
                     color: AppColors.text,
                     fontSize: 14.sp,
@@ -133,10 +173,10 @@ class ElectionUpdateEvidencePicker extends StatelessWidget {
               ],
             ),
           ),
-          if (path != null)
+          if (widget.path != null)
             IconButton(
               tooltip: 'Remove evidence',
-              onPressed: () => onChanged(null),
+              onPressed: () => widget.onChanged(null),
               icon: Icon(Icons.close_rounded, size: 18.sp),
             )
           else

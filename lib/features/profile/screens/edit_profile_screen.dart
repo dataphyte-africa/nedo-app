@@ -14,6 +14,7 @@ import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_select_field.dart';
 import '../../../core/widgets/app_text_field.dart';
 import '../../../core/widgets/app_toast.dart';
+import '../../../core/widgets/location_permission_sheet.dart';
 import '../../../core/widgets/logout_confirmation_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../auth/providers/location_provider.dart';
@@ -97,7 +98,12 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
         });
       }
     } catch (error) {
-      if (mounted) setState(() => _locationError = errorMessage(error));
+      if (mounted) {
+        setState(() => _locationError = errorMessage(error));
+        if (isLocationPermissionError(error)) {
+          await showLocationPermissionSheet(context);
+        }
+      }
     } finally {
       if (mounted) setState(() => _resolvingLocation = false);
     }
@@ -177,19 +183,31 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
         _gender == null) {
       return;
     }
+    late final SubmissionCoordinates coordinates;
+    try {
+      coordinates = await const SubmissionLocationService()
+          .currentCoordinates();
+    } catch (error) {
+      if (mounted) {
+        if (isLocationPermissionError(error)) {
+          await showLocationPermissionSheet(context);
+        } else {
+          AppToast.error(context, errorMessage(error));
+        }
+      }
+      return;
+    }
+    if (!mounted) return;
     final user = ref.read(authControllerProvider).user;
-    final coordinates = _coordinates;
     final payload = <String, dynamic>{
       'name': _name.text.trim(),
       'gender': _gender,
       'state_id': _stateId,
       'lga_id': _lgaId,
       'registration_area_id': _registrationAreaId,
+      'latitude': coordinates.latitude,
+      'longitude': coordinates.longitude,
     };
-    if (coordinates != null) {
-      payload['latitude'] = coordinates.latitude;
-      payload['longitude'] = coordinates.longitude;
-    }
     final phone = user?.phone.trim() ?? '';
     if (phone.isNotEmpty) {
       payload['phone_number'] = phone;

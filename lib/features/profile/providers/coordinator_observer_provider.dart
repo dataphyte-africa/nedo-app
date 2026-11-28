@@ -80,6 +80,14 @@ final coordinatorObserversProvider = StateNotifierProvider.autoDispose
       );
     });
 
+final coordinatorSummaryProvider = FutureProvider.autoDispose
+    .family<CoordinatorSummary?, int?>((ref, stateId) {
+      if (stateId == null || stateId <= 0) return null;
+      return ref
+          .watch(coordinatorObserverRepositoryProvider)
+          .summary(stateId: stateId);
+    });
+
 final coordinatorObserverDetailsProvider = FutureProvider.autoDispose
     .family<CoordinatorObserver, int>(
       (ref, observerId) => ref

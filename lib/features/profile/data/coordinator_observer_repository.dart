@@ -7,6 +7,7 @@ import '../models/coordinator_observer.dart';
 import '../models/coordinator_observer_history.dart';
 
 const coordinatorObserversEndpoint = '/coordinator/observers';
+const coordinatorSummaryEndpoint = '/coordinator/summary';
 
 String coordinatorObserverDetailEndpoint(int observerId) =>
     '$coordinatorObserversEndpoint/$observerId';
@@ -44,6 +45,10 @@ Map<String, dynamic> coordinatorObserversQueryParameters({
   };
 }
 
+Map<String, dynamic> coordinatorSummaryQueryParameters({required int stateId}) {
+  return {'state_id': stateId};
+}
+
 class CoordinatorObserverRepository {
   CoordinatorObserverRepository(this._client);
 
@@ -66,6 +71,15 @@ class CoordinatorObserverRepository {
       options: Options(contentType: Headers.jsonContentType),
     );
     return CoordinatorObserverPage.fromJson(response.data);
+  }
+
+  Future<CoordinatorSummary> summary({required int stateId}) async {
+    final response = await _client.dio.get(
+      coordinatorSummaryEndpoint,
+      queryParameters: coordinatorSummaryQueryParameters(stateId: stateId),
+      options: Options(contentType: Headers.jsonContentType),
+    );
+    return CoordinatorSummary.fromJson(response.data);
   }
 
   Future<CoordinatorObserver> observer({required int observerId}) async {

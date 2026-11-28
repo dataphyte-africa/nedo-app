@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../app/theme.dart';
 import '../../../core/network/error_message.dart';
 import '../../../core/utils/app_date_time.dart';
+import '../../../core/widgets/app_toast.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../election_report/models/result_submission.dart';
 import '../../election_report/screens/election_report_detail_screen.dart';
@@ -65,9 +67,7 @@ class _ObserverDetailsScreenState extends ConsumerState<ObserverDetailsScreen> {
         : 'adaeze@gmail.com';
     final phone = details?.phone.trim().isNotEmpty == true
         ? details!.phone
-        : user?.phone.trim().isNotEmpty == true
-        ? user!.phone
-        : '08082116547';
+        : widget.observer?.phone ?? '';
     final lga = details?.lga.trim().isNotEmpty == true
         ? details!.lga
         : user?.lga.trim().isNotEmpty == true
@@ -76,6 +76,34 @@ class _ObserverDetailsScreenState extends ConsumerState<ObserverDetailsScreen> {
     final lastActive = details?.lastActiveAt == null
         ? 'Not available'
         : formatGmtPlusOne(details!.lastActiveAt!);
+    final tabContent = switch (selectedTab) {
+      0 => ListView(
+        padding: EdgeInsets.fromLTRB(24.w, 0, 24.w, 28.h),
+        children: [
+          _ObserverStatsGrid(stats: details?.stats),
+          SizedBox(height: 20.h),
+          _ObserverInformationCard(
+            lastActive: lastActive,
+            registrationArea: registrationArea,
+            email: email,
+            phone: phone,
+            state: stateName,
+            lga: lga,
+            onCall: () => _callObserver(context, phone),
+          ),
+        ],
+      ),
+      1 => Padding(
+        padding: EdgeInsets.symmetric(horizontal: 24.w),
+        child: _ObserverUpdatesList(observerId: observerId),
+      ),
+      2 => _ObserverIncidentsList(observerId: observerId),
+      3 => _ObserverResultsList(observerId: observerId),
+      _ => ListView(
+        padding: EdgeInsets.fromLTRB(24.w, 0, 24.w, 28.h),
+        children: [_ObserverTabPlaceholder(label: _tabLabels[selectedTab])],
+      ),
+    };
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -85,54 +113,53 @@ class _ObserverDetailsScreenState extends ConsumerState<ObserverDetailsScreen> {
             Padding(
               padding: EdgeInsets.fromLTRB(24.w, 18.h, 24.w, 0),
               child: ProfilePageHeader(
-                title: 'Observer details',
+                title: user?.isStateCoordinator == true
+                    ? 'Coordinator details'
+                    : 'Observer details',
                 onBack: () => Navigator.of(context).pop(),
               ),
             ),
-            Expanded(
-              child: ListView(
-                padding: EdgeInsets.fromLTRB(24.w, 18.h, 24.w, 28.h),
-                children: [
-                  ProfileHeroCard(
-                    name: observerName,
-                    imageUrl:
-                        details?.profileImageUrl ??
-                        widget.observer?.profileImageUrl ??
-                        user?.profileImageUrl,
-                    subtitle: 'Election Observer',
-                  ),
-                  SizedBox(height: 20.h),
-                  _ObserverTabs(
-                    selectedIndex: selectedTab,
-                    onChanged: (index) => setState(() => selectedTab = index),
-                  ),
-                  SizedBox(height: 26.h),
-                  if (selectedTab == 0) ...[
-                    _ObserverStatsGrid(stats: details?.stats),
-                    SizedBox(height: 20.h),
-                    _ObserverInformationCard(
-                      lastActive: lastActive,
-                      registrationArea: registrationArea,
-                      email: email,
-                      phone: phone,
-                      state: stateName,
-                      lga: lga,
-                    ),
-                  ] else if (selectedTab == 1) ...[
-                    _ObserverUpdatesList(observerId: observerId),
-                  ] else if (selectedTab == 2) ...[
-                    _ObserverIncidentsList(observerId: observerId),
-                  ] else if (selectedTab == 3) ...[
-                    _ObserverResultsList(observerId: observerId),
-                  ] else
-                    _ObserverTabPlaceholder(label: _tabLabels[selectedTab]),
-                ],
+            Padding(
+              padding: EdgeInsets.fromLTRB(24.w, 18.h, 24.w, 0),
+              child: ProfileHeroCard(
+                name: observerName,
+                imageUrl:
+                    details?.profileImageUrl ??
+                    widget.observer?.profileImageUrl ??
+                    user?.profileImageUrl,
+                subtitle: 'Election Observer',
               ),
             ),
+            SizedBox(height: 20.h),
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: 24.w),
+              child: _ObserverTabs(
+                selectedIndex: selectedTab,
+                onChanged: (index) => setState(() => selectedTab = index),
+              ),
+            ),
+            SizedBox(height: 26.h),
+            Expanded(child: tabContent),
           ],
         ),
       ),
     );
+  }
+
+  Future<void> _callObserver(BuildContext context, String phone) async {
+    final normalizedPhone = phone.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (normalizedPhone.isEmpty) {
+      AppToast.error(context, 'This observer has no phone number.');
+      return;
+    }
+
+    final launched = await launchUrl(
+      Uri(scheme: 'tel', path: normalizedPhone),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!launched && context.mounted) {
+      AppToast.error(context, 'Unable to open the phone app.');
+    }
   }
 }
 
@@ -282,7 +309,8 @@ class _ObserverUpdatesList extends ConsumerWidget {
       ),
     ];
 
-    return Column(
+    return ListView(
+      padding: EdgeInsets.only(bottom: 28.h),
       children: [
         for (final phase in phases) ...[
           _ObserverUpdatePhaseCard(
@@ -503,51 +531,62 @@ class _ObserverIncidentsListState
 
     return Column(
       children: [
-        _IncidentSearchField(
-          controller: searchController,
-          onChanged: (value) => setState(() => query = value),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: 24.w),
+          child: _IncidentSearchField(
+            controller: searchController,
+            onChanged: (value) => setState(() => query = value),
+          ),
         ),
         SizedBox(height: 14.h),
-        if (pageAsync.isLoading && !pageAsync.hasValue)
-          const Padding(
-            padding: EdgeInsets.all(24),
-            child: CircularProgressIndicator(),
-          )
-        else if (pageAsync.hasError && !pageAsync.hasValue)
-          _ObserverHistoryError(
-            message: errorMessage(pageAsync.error!),
-            onRetry: () => ref.invalidate(
-              coordinatorObserverIncidentsProvider(
-                CoordinatorObserverHistoryQuery(
-                  observerId: widget.observerId,
-                  search: query,
-                ),
-              ),
-            ),
-          )
-        else if (incidents.isEmpty)
-          Padding(
-            padding: EdgeInsets.symmetric(vertical: 48.h),
-            child: Text(
-              'No incidents found',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.muted, fontSize: 15.sp),
-            ),
-          )
-        else
-          ...incidents.map(
-            (incident) => Padding(
-              padding: EdgeInsets.only(bottom: 12.h),
-              child: _ObserverIncidentCard(
-                submission: incident,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => IncidentDetailScreen(submission: incident),
+        Expanded(
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(24.w, 0, 24.w, 28.h),
+            children: [
+              if (pageAsync.isLoading && !pageAsync.hasValue)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (pageAsync.hasError && !pageAsync.hasValue)
+                _ObserverHistoryError(
+                  message: errorMessage(pageAsync.error!),
+                  onRetry: () => ref.invalidate(
+                    coordinatorObserverIncidentsProvider(
+                      CoordinatorObserverHistoryQuery(
+                        observerId: widget.observerId,
+                        search: query,
+                      ),
+                    ),
+                  ),
+                )
+              else if (incidents.isEmpty)
+                Padding(
+                  padding: EdgeInsets.symmetric(vertical: 48.h),
+                  child: Text(
+                    'No incidents found',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: AppColors.muted, fontSize: 15.sp),
+                  ),
+                )
+              else
+                ...incidents.map(
+                  (incident) => Padding(
+                    padding: EdgeInsets.only(bottom: 12.h),
+                    child: _ObserverIncidentCard(
+                      submission: incident,
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              IncidentDetailScreen(submission: incident),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
+            ],
           ),
+        ),
       ],
     );
   }
@@ -763,52 +802,62 @@ class _ObserverResultsListState extends ConsumerState<_ObserverResultsList> {
 
     return Column(
       children: [
-        _ResultSearchField(
-          controller: searchController,
-          onChanged: (value) => setState(() => query = value),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: 24.w),
+          child: _ResultSearchField(
+            controller: searchController,
+            onChanged: (value) => setState(() => query = value),
+          ),
         ),
         SizedBox(height: 14.h),
-        if (pageAsync.isLoading && !pageAsync.hasValue)
-          const Padding(
-            padding: EdgeInsets.all(24),
-            child: CircularProgressIndicator(),
-          )
-        else if (pageAsync.hasError && !pageAsync.hasValue)
-          _ObserverHistoryError(
-            message: errorMessage(pageAsync.error!),
-            onRetry: () => ref.invalidate(
-              coordinatorObserverResultsProvider(
-                CoordinatorObserverHistoryQuery(
-                  observerId: widget.observerId,
-                  search: query,
-                ),
-              ),
-            ),
-          )
-        else if (results.isEmpty)
-          Padding(
-            padding: EdgeInsets.symmetric(vertical: 48.h),
-            child: Text(
-              'No results found',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.muted, fontSize: 15.sp),
-            ),
-          )
-        else
-          ...results.map(
-            (result) => Padding(
-              padding: EdgeInsets.only(bottom: 12.h),
-              child: _ObserverResultCard(
-                submission: result,
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) =>
-                        ElectionReportDetailScreen(submission: result),
+        Expanded(
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(24.w, 0, 24.w, 28.h),
+            children: [
+              if (pageAsync.isLoading && !pageAsync.hasValue)
+                const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
+                )
+              else if (pageAsync.hasError && !pageAsync.hasValue)
+                _ObserverHistoryError(
+                  message: errorMessage(pageAsync.error!),
+                  onRetry: () => ref.invalidate(
+                    coordinatorObserverResultsProvider(
+                      CoordinatorObserverHistoryQuery(
+                        observerId: widget.observerId,
+                        search: query,
+                      ),
+                    ),
+                  ),
+                )
+              else if (results.isEmpty)
+                Padding(
+                  padding: EdgeInsets.symmetric(vertical: 48.h),
+                  child: Text(
+                    'No results found',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: AppColors.muted, fontSize: 15.sp),
+                  ),
+                )
+              else
+                ...results.map(
+                  (result) => Padding(
+                    padding: EdgeInsets.only(bottom: 12.h),
+                    child: _ObserverResultCard(
+                      submission: result,
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              ElectionReportDetailScreen(submission: result),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
+            ],
           ),
+        ),
       ],
     );
   }
@@ -971,6 +1020,7 @@ class _ObserverInformationCard extends StatelessWidget {
     required this.phone,
     required this.state,
     required this.lga,
+    required this.onCall,
   });
 
   final String lastActive;
@@ -979,6 +1029,7 @@ class _ObserverInformationCard extends StatelessWidget {
   final String phone;
   final String state;
   final String lga;
+  final VoidCallback onCall;
 
   @override
   Widget build(BuildContext context) {
@@ -1005,7 +1056,7 @@ class _ObserverInformationCard extends StatelessWidget {
             width: double.infinity,
             height: 48.h,
             child: OutlinedButton.icon(
-              onPressed: () {},
+              onPressed: onCall,
               icon: Icon(Icons.phone_outlined, size: 19.sp),
               label: Text(
                 'Call observer',
@@ -1050,7 +1101,7 @@ class _ObserverDetailRow extends StatelessWidget {
             child: Text(
               value,
               textAlign: TextAlign.right,
-              maxLines: 2,
+              maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: AppColors.text,

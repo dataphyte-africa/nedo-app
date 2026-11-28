@@ -30,6 +30,7 @@ class UpdatesScreen extends ConsumerStatefulWidget {
 class _UpdatesScreenState extends ConsumerState<UpdatesScreen> {
   final searchController = TextEditingController();
   int selectedPhase = 0;
+  int selectedIncidentStatus = 0;
   String query = '';
 
   @override
@@ -107,16 +108,24 @@ class _UpdatesScreenState extends ConsumerState<UpdatesScreen> {
             SizedBox(height: 42.h),
             Padding(
               padding: EdgeInsets.symmetric(horizontal: 24.w),
-              child: UpdatesPhaseTabs(
-                selectedIndex: selectedPhase,
-                onChanged: (value) => setState(() => selectedPhase = value),
-              ),
+              child: _isIncident
+                  ? IncidentStatusTabs(
+                      selectedIndex: selectedIncidentStatus,
+                      onChanged: (value) =>
+                          setState(() => selectedIncidentStatus = value),
+                    )
+                  : UpdatesPhaseTabs(
+                      selectedIndex: selectedPhase,
+                      onChanged: (value) =>
+                          setState(() => selectedPhase = value),
+                    ),
             ),
             SizedBox(height: 28.h),
             Padding(
               padding: EdgeInsets.symmetric(horizontal: 24.w),
               child: UpdatesSearchField(
                 controller: searchController,
+                hintText: _isIncident ? 'Search Incidents' : 'Search Location',
                 onChanged: (value) => setState(() => query = value),
               ),
             ),
@@ -163,20 +172,20 @@ class _UpdatesScreenState extends ConsumerState<UpdatesScreen> {
     required List<OfflineSubmission> localSubmissions,
   }) {
     return [
-      ...remoteSubmissions.map(
-        (submission) => _UpdateEntry(
-          item: _remoteItem(submission),
-          onTap: () => context.push(
-            '${_isIncident ? '/incident' : '/updates'}/${submission.id}',
-            extra: submission,
-          ),
-        ),
-      ),
       ...localSubmissions.map(
         (submission) => _UpdateEntry(
           item: _localItem(submission),
           onTap: () => context.push(
             '${_isIncident ? '/incident' : '/updates'}/offline/${submission.id}',
+            extra: submission,
+          ),
+        ),
+      ),
+      ...remoteSubmissions.map(
+        (submission) => _UpdateEntry(
+          item: _remoteItem(submission),
+          onTap: () => context.push(
+            '${_isIncident ? '/incident' : '/updates'}/${submission.id}',
             extra: submission,
           ),
         ),
@@ -240,7 +249,16 @@ class _UpdatesScreenState extends ConsumerState<UpdatesScreen> {
 
   bool _matchesCurrentFilter(_UpdateEntry entry) {
     final location = entry.item.locationName.toLowerCase();
-    return entry.item.phase == _phaseKey &&
+    final matchesStatus =
+        !_isIncident ||
+        switch (selectedIncidentStatus) {
+          1 => entry.item.status != UpdateListStatus.submitted,
+          2 => entry.item.status == UpdateListStatus.submitted,
+          _ => true,
+        };
+    final matchesPhase = _isIncident || entry.item.phase == _phaseKey;
+    return matchesStatus &&
+        matchesPhase &&
         (query.trim().isEmpty || location.contains(query.trim().toLowerCase()));
   }
 

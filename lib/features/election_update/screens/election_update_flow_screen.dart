@@ -8,9 +8,11 @@ import '../../../core/models/location_option.dart';
 import '../../../core/models/polling_unit.dart';
 import '../../../core/network/error_message.dart';
 import '../../../core/network/queue_decision.dart';
+import '../../../core/services/submission_location_service.dart';
 import '../../../core/storage/hive_service.dart';
 import '../../../core/utils/app_date_time.dart';
 import '../../../core/widgets/app_toast.dart';
+import '../../../core/widgets/location_permission_sheet.dart';
 import '../../../core/widgets/submission_confirmation_dialog.dart';
 import '../../../core/widgets/submission_error_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
@@ -83,8 +85,9 @@ class _ElectionUpdateFlowScreenState
       selectedLocationId != null &&
       selectedLocationName?.isNotEmpty == true;
 
-  bool get _allRequiredAnswered =>
-      answers.values.any((answer) => answer.hasAnswer);
+  bool get _allQuestionsAnswered =>
+      questions.isNotEmpty &&
+      questions.every((question) => answers[question.index]?.hasAnswer == true);
 
   QuestionnaireQuestion? get _selectedQuestion {
     if (questions.isEmpty) return null;
@@ -92,15 +95,7 @@ class _ElectionUpdateFlowScreenState
     return questions[index];
   }
 
-  bool get _isLastUnansweredQuestion {
-    if (currentStep != 2 || questions.isEmpty) return false;
-    final unanswered = questions
-        .where((question) => answers[question.index]?.hasAnswer != true)
-        .toList();
-    if (unanswered.isEmpty) return true;
-    final current = _selectedQuestion;
-    return unanswered.length == 1 && current?.index == unanswered.first.index;
-  }
+  bool get _isReadyToSubmit => currentStep == 2 && _allQuestionsAnswered;
 
   bool get _canContinue =>
       selectedElectionId != null &&
@@ -394,6 +389,14 @@ class _ElectionUpdateFlowScreenState
     });
   }
 
+  void _previousQuestion() {
+    if (currentStep != 2 || selectedQuestionIndex <= 0) return;
+    setState(() {
+      selectedQuestionIndex -= 1;
+      _saveDraft();
+    });
+  }
+
   Future<void> _nextStep() async {
     if (currentStep == 0 && !_canContinue) {
       AppToast.error(
@@ -416,7 +419,7 @@ class _ElectionUpdateFlowScreenState
         AppToast.error(context, answerError);
         return;
       }
-      if (_isLastUnansweredQuestion) {
+      if (_isReadyToSubmit) {
         await _submit();
         return;
       }
@@ -478,7 +481,7 @@ class _ElectionUpdateFlowScreenState
 
   Future<void> _submit() async {
     if (!_canContinue ||
-        !_allRequiredAnswered ||
+        !_allQuestionsAnswered ||
         questionnaire == null ||
         _answerValidationError() != null) {
       AppToast.error(
@@ -493,6 +496,22 @@ class _ElectionUpdateFlowScreenState
 
     setState(() => loading = true);
     final payload = _payload();
+    try {
+      final coordinates = await const SubmissionLocationService()
+          .currentCoordinates();
+      payload.addAll(coordinates.toPayload());
+    } catch (error) {
+      if (mounted) {
+        setState(() => loading = false);
+        if (isLocationPermissionError(error)) {
+          await showLocationPermissionSheet(context);
+        } else {
+          await showSubmissionErrorDialog(context, errorMessage(error));
+        }
+      }
+      return;
+    }
+    if (!mounted) return;
 
     final user = ref.read(authControllerProvider).user;
     final mediaPaths = answers.values
@@ -511,7 +530,8 @@ class _ElectionUpdateFlowScreenState
     try {
       await ref
           .read(submissionRepositoryProvider)
-          .submitElectionUpdate(submission.payload, submission.mediaPaths);
+          .submitElectionUpdate(submission.payload, submission.mediaPaths)
+          .timeout(submissionSendTimeout);
       await HiveService.drafts.delete(_draftKey);
       ref.invalidate(dashboardProvider);
       ref.invalidate(
@@ -699,15 +719,16 @@ class _ElectionUpdateFlowScreenState
             ),
             if (currentStep != 1)
               IncidentReportActionBar(
-                onPrevious: _previousStep,
-                onPrimary: currentStep == 2 && _isLastUnansweredQuestion
-                    ? _submit
-                    : _nextStep,
-                primaryLabel: currentStep == 2 && _isLastUnansweredQuestion
+                onPrevious: currentStep == 2
+                    ? _previousQuestion
+                    : _previousStep,
+                onPrimary: _isReadyToSubmit ? _submit : _nextStep,
+                primaryLabel: _isReadyToSubmit
                     ? 'Submit Update'
                     : 'Save & continue',
                 primaryLoading: loading,
                 primaryEnabled: currentStep == 0 ? _canContinue : true,
+                previousEnabled: currentStep != 2 || selectedQuestionIndex > 0,
               ),
           ],
         ),
@@ -1274,7 +1295,7 @@ const _updateTypeOptions = [
   _ElectionUpdateTypeOption(preElectionUpdateType, 'Pre-Election Update'),
   _ElectionUpdateTypeOption(
     electionProcessUpdateType,
-    'Election Process Update',
+    'Election Process Updates',
   ),
   _ElectionUpdateTypeOption(postElectionUpdateType, 'Post-Election Update'),
 ];

@@ -80,14 +80,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
         : user?.pollingUnit.trim().isNotEmpty == true
         ? user!.pollingUnit
         : '-';
-    final stateName = user?.state.trim().isNotEmpty == true
-        ? user!.state
-        : 'State';
     final coordinationState = user?.coordinationState.trim().isNotEmpty == true
         ? user!.coordinationState
-        : stateName;
+        : (user?.state.trim().isNotEmpty == true ? user!.state : 'State');
     final profileSubtitle = user?.isStateCoordinator == true
-        ? 'State Coordination ($coordinationState)'
+        ? 'State Coordinator'
         : 'Election Observer';
 
     return Scaffold(
@@ -138,17 +135,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 items: [
                   ProfileActionItem(
                     label: 'Account details',
-                    icon: Icons.account_balance_wallet_outlined,
+                    iconAsset: 'assets/images/profile/account_details.png',
                     status: user?.bankAccount == null ? 'Pending' : null,
                     onTap: () => context.push('/profile/account-details'),
                   ),
-                  ProfileActionItem(
-                    label: user?.isStateCoordinator == true
-                        ? 'State Coordination ($coordinationState)'
-                        : '$stateName observers report',
-                    icon: Icons.people_alt_outlined,
-                    onTap: () => context.push('/profile/state-coordination'),
-                  ),
+                  if (user?.isStateCoordinator == true)
+                    ProfileActionItem(
+                      label: 'Observers in $coordinationState',
+                      iconAsset: 'assets/images/profile/observers.png',
+                      onTap: () => context.push('/profile/state-coordination'),
+                    ),
                 ],
               ),
               SizedBox(height: 28.h),
@@ -158,20 +154,12 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 items: [
                   ProfileActionItem(
                     label: 'Change Password',
-                    icon: Icons.lock_outline_rounded,
+                    iconAsset: 'assets/images/profile/change_password.png',
                     onTap: () => context.push('/profile/password'),
                   ),
                   ProfileActionItem(
-                    label: 'Notifications settings',
-                    icon: Icons.person_outline_rounded,
-                    onTap: () => AppToast.info(
-                      context,
-                      'Notification settings will be available soon.',
-                    ),
-                  ),
-                  ProfileActionItem(
                     label: 'Logout',
-                    icon: Icons.logout_rounded,
+                    iconAsset: 'assets/images/profile/logout.png',
                     iconColor: AppColors.danger,
                     iconBackground: const Color(0xFFFFF0F1),
                     onTap: _logout,

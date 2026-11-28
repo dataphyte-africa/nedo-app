@@ -442,13 +442,15 @@ class ResultDetailRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
+          flex: 4,
           child: Text(
             data.label,
             style: TextStyle(color: AppColors.muted, fontSize: 16.sp),
           ),
         ),
         SizedBox(width: 12.w),
-        Flexible(
+        Expanded(
+          flex: 6,
           child: Text(
             data.value,
             textAlign: TextAlign.right,

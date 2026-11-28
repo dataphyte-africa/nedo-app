@@ -33,6 +33,11 @@ class _StateObserversScreenState extends ConsumerState<StateObserversScreen> {
   @override
   Widget build(BuildContext context) {
     final user = ref.watch(authControllerProvider).user;
+    final stateName = user?.coordinationState.trim().isNotEmpty == true
+        ? user!.coordinationState
+        : user?.state.trim().isNotEmpty == true
+        ? user!.state
+        : 'State';
     final observerQuery = CoordinatorObserverQuery(
       stateId: int.tryParse(user?.stateId ?? ''),
       search: query,
@@ -52,7 +57,7 @@ class _StateObserversScreenState extends ConsumerState<StateObserversScreen> {
             Padding(
               padding: EdgeInsets.fromLTRB(24.w, 18.h, 24.w, 0),
               child: ProfilePageHeader(
-                title: 'State observers',
+                title: '$stateName State Observers Overview',
                 onBack: () => Navigator.of(context).pop(),
               ),
             ),

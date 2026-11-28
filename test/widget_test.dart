@@ -15,6 +15,8 @@ import 'package:election_contributor/features/election_report/data/result_submis
 import 'package:election_contributor/features/election_report/data/submission_repository.dart';
 import 'package:election_contributor/features/election_update/data/questionnaire_repository.dart';
 import 'package:election_contributor/features/election_update/models/questionnaire.dart';
+import 'package:election_contributor/features/profile/data/coordinator_observer_repository.dart';
+import 'package:election_contributor/features/profile/models/coordinator_observer.dart';
 import 'dart:io';
 
 import 'package:election_contributor/core/network/dio_client.dart';
@@ -229,6 +231,26 @@ void main() {
     });
     expect(query.containsKey('election_id'), isFalse);
     expect(query.containsKey('form_type'), isFalse);
+  });
+
+  test('Coordinator summary uses the appointed state and parses its stats', () {
+    expect(coordinatorSummaryEndpoint, '/coordinator/summary');
+    expect(coordinatorSummaryQueryParameters(stateId: 24), {'state_id': 24});
+
+    final summary = CoordinatorSummary.fromJson({
+      'data': {
+        'state': {'id': 24, 'name': 'Kwara'},
+        'observers': 21,
+        'submissions': 128,
+        'registration_areas_covered': 32,
+      },
+    });
+
+    expect(summary.stateId, 24);
+    expect(summary.stateName, 'Kwara');
+    expect(summary.observers, 21);
+    expect(summary.submissions, 128);
+    expect(summary.registrationAreasCovered, 32);
   });
 
   test('Election report form type only allows update or incident', () {

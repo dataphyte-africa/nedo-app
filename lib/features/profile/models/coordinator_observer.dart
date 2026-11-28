@@ -167,3 +167,44 @@ class CoordinatorObserverPage {
     return int.tryParse(value?.toString() ?? '');
   }
 }
+
+class CoordinatorSummary {
+  const CoordinatorSummary({
+    required this.stateId,
+    required this.stateName,
+    required this.observers,
+    required this.submissions,
+    required this.registrationAreasCovered,
+  });
+
+  final int? stateId;
+  final String stateName;
+  final int observers;
+  final int submissions;
+  final int registrationAreasCovered;
+
+  factory CoordinatorSummary.fromJson(Object? response) {
+    final root = response is Map
+        ? Map<String, dynamic>.from(response)
+        : <String, dynamic>{};
+    final data = root['data'] is Map
+        ? Map<String, dynamic>.from(root['data'] as Map)
+        : root;
+    final state = data['state'] is Map
+        ? Map<String, dynamic>.from(data['state'] as Map)
+        : <String, dynamic>{};
+    return CoordinatorSummary(
+      stateId: _intValue(state['id']),
+      stateName: state['name']?.toString().trim() ?? '',
+      observers: _intValue(data['observers']) ?? 0,
+      submissions: _intValue(data['submissions']) ?? 0,
+      registrationAreasCovered:
+          _intValue(data['registration_areas_covered']) ?? 0,
+    );
+  }
+
+  static int? _intValue(Object? value) {
+    if (value is int) return value;
+    return int.tryParse(value?.toString() ?? '');
+  }
+}

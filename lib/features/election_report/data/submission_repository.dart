@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../../core/network/dio_client.dart';
+import '../../../core/network/queue_decision.dart';
 import '../../../core/storage/shared_prefs_service.dart';
 import '../models/offline_submission.dart';
 
@@ -174,6 +175,8 @@ class SubmissionRepository {
       'registration_area_id',
       'type',
       'submitted_at',
+      'latitude',
+      'longitude',
     };
     final fields = <String, dynamic>{
       for (final entry in payload.entries)
@@ -255,12 +258,12 @@ class SubmissionRepository {
   }
 
   Future<void> submitOffline(OfflineSubmission submission) {
-    if (submission.type == SubmissionType.electionReport) {
-      return submitElectionResult(submission.payload, submission.mediaPaths);
-    }
-    return submission.payload['form_type']?.toString() == 'election_update'
+    final request = submission.type == SubmissionType.electionReport
+        ? submitElectionResult(submission.payload, submission.mediaPaths)
+        : submission.payload['form_type']?.toString() == 'election_update'
         ? submitElectionUpdate(submission.payload, submission.mediaPaths)
         : submitIncident(submission.payload, submission.mediaPaths);
+    return request.timeout(submissionSendTimeout);
   }
 
   String _formFieldValue(dynamic value) {

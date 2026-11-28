@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -8,7 +9,7 @@ import '../../app/theme.dart';
 import '../utils/file_comparison.dart';
 import 'app_toast.dart';
 
-class MediaPicker extends StatelessWidget {
+class MediaPicker extends StatefulWidget {
   const MediaPicker({
     super.key,
     required this.paths,
@@ -18,6 +19,7 @@ class MediaPicker extends StatelessWidget {
     this.maxMb = 4,
     this.maxFiles,
     this.showImagePreviews = false,
+    this.gridPreviews = false,
   });
 
   final List<String> paths;
@@ -27,10 +29,39 @@ class MediaPicker extends StatelessWidget {
   final int maxMb;
   final int? maxFiles;
   final bool showImagePreviews;
+  final bool gridPreviews;
+
+  @override
+  State<MediaPicker> createState() => _MediaPickerState();
+}
+
+class _MediaPickerState extends State<MediaPicker> {
+  @override
+  void initState() {
+    super.initState();
+    _recoverLostData();
+  }
+
+  Future<void> _recoverLostData() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    try {
+      final response = await ImagePicker().retrieveLostData();
+      if (!mounted) return;
+      if (response.file != null) {
+        await _addPickedFile(response.file!);
+      } else if (response.exception != null) {
+        AppToast.error(context, 'Unable to recover the captured media.');
+      }
+    } catch (_) {
+      // Lost-data recovery is Android-only and must not block the form.
+    }
+  }
 
   Future<void> _pick(BuildContext context, {int? replaceIndex}) async {
-    if (replaceIndex == null && maxFiles != null && paths.length >= maxFiles!) {
-      AppToast.info(context, 'You can add up to $maxFiles files.');
+    if (replaceIndex == null &&
+        widget.maxFiles != null &&
+        widget.paths.length >= widget.maxFiles!) {
+      AppToast.info(context, 'You can add up to ${widget.maxFiles} files.');
       return;
     }
     final picker = ImagePicker();
@@ -40,7 +71,13 @@ class MediaPicker extends StatelessWidget {
     try {
       file = action.isVideo
           ? await picker.pickVideo(source: action.source)
-          : await picker.pickImage(source: action.source, imageQuality: 82);
+          : await picker.pickImage(
+              source: action.source,
+              maxWidth: 1600,
+              maxHeight: 1600,
+              imageQuality: 75,
+              requestFullMetadata: false,
+            );
     } catch (_) {
       if (context.mounted) {
         AppToast.error(
@@ -53,28 +90,35 @@ class MediaPicker extends StatelessWidget {
       return;
     }
     if (file == null) return;
+    await _addPickedFile(file, replaceIndex: replaceIndex);
+  }
+
+  Future<void> _addPickedFile(XFile file, {int? replaceIndex}) async {
+    if (!mounted) return;
     final sizeMb = await file.length() / (1024 * 1024);
-    if (sizeMb > maxMb && context.mounted) {
-      AppToast.error(context, 'Each file must be ${maxMb}MB or smaller.');
+    if (sizeMb > widget.maxMb && mounted) {
+      AppToast.error(
+        context,
+        'Each file must be ${widget.maxMb}MB or smaller.',
+      );
       return;
     }
-    for (var index = 0; index < paths.length; index++) {
+    for (var index = 0; index < widget.paths.length; index++) {
       if (index == replaceIndex) continue;
-      final selectedPath = paths[index];
+      final selectedPath = widget.paths[index];
       if (await filesHaveSameContent(file.path, selectedPath)) {
-        if (context.mounted) {
-          AppToast.info(context, 'This file is already selected.');
-        }
+        if (mounted) AppToast.info(context, 'This file is already selected.');
         return;
       }
     }
     final persistedPath = await _persistPickedFile(file);
+    if (!mounted) return;
     if (replaceIndex == null) {
-      onChanged([...paths, persistedPath]);
+      widget.onChanged([...widget.paths, persistedPath]);
     } else {
-      final updated = List<String>.from(paths);
+      final updated = List<String>.from(widget.paths);
       updated[replaceIndex] = persistedPath;
-      onChanged(updated);
+      widget.onChanged(updated);
     }
   }
 
@@ -131,10 +175,10 @@ class MediaPicker extends StatelessWidget {
               const SizedBox(height: 12),
               _MediaTypeTile(
                 icon: Icons.camera_alt_rounded,
-                label: video ? 'Record video' : 'Take photo',
+                label: widget.video ? 'Record video' : 'Take photo',
                 onTap: () => Navigator.pop(
                   context,
-                  video
+                  widget.video
                       ? _MediaPickAction.recordVideo
                       : _MediaPickAction.takePhoto,
                 ),
@@ -142,15 +186,15 @@ class MediaPicker extends StatelessWidget {
               const SizedBox(height: 8),
               _MediaTypeTile(
                 icon: Icons.photo_library_rounded,
-                label: video ? 'Choose video' : 'Choose photo',
+                label: widget.video ? 'Choose video' : 'Choose photo',
                 onTap: () => Navigator.pop(
                   context,
-                  video
+                  widget.video
                       ? _MediaPickAction.chooseVideo
                       : _MediaPickAction.choosePhoto,
                 ),
               ),
-              if (allowVideo && !video) ...[
+              if (widget.allowVideo && !widget.video) ...[
                 const SizedBox(height: 8),
                 _MediaTypeTile(
                   icon: Icons.videocam_rounded,
@@ -208,7 +252,7 @@ class MediaPicker extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      allowVideo || video
+                      widget.allowVideo || widget.video
                           ? 'Take or add media'
                           : 'Take or add image',
                       style: const TextStyle(
@@ -223,32 +267,58 @@ class MediaPicker extends StatelessWidget {
                   ),
                 ],
               ),
-              if (paths.isNotEmpty && showImagePreviews) ...[
+              if (widget.paths.isNotEmpty && widget.showImagePreviews) ...[
                 const SizedBox(height: 12),
-                for (var index = 0; index < paths.length; index++) ...[
-                  _SelectedMediaPreview(
-                    path: paths[index],
-                    onReplace: () => _pick(context, replaceIndex: index),
-                    onRemove: () => onChanged(
-                      paths.where((path) => path != paths[index]).toList(),
+                if (widget.gridPreviews)
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: widget.paths.length,
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          crossAxisSpacing: 10,
+                          mainAxisSpacing: 10,
+                          childAspectRatio: .92,
+                        ),
+                    itemBuilder: (context, index) => _SelectedMediaGridPreview(
+                      path: widget.paths[index],
+                      onRemove: () => widget.onChanged(
+                        widget.paths
+                            .where((path) => path != widget.paths[index])
+                            .toList(),
+                      ),
                     ),
-                  ),
-                  if (index < paths.length - 1) const SizedBox(height: 10),
-                ],
-              ] else if (paths.isNotEmpty) ...[
+                  )
+                else
+                  for (var index = 0; index < widget.paths.length; index++) ...[
+                    _SelectedMediaPreview(
+                      path: widget.paths[index],
+                      onReplace: () => _pick(context, replaceIndex: index),
+                      onRemove: () => widget.onChanged(
+                        widget.paths
+                            .where((path) => path != widget.paths[index])
+                            .toList(),
+                      ),
+                    ),
+                    if (index < widget.paths.length - 1)
+                      const SizedBox(height: 10),
+                  ],
+              ] else if (widget.paths.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Wrap(
                   spacing: 8,
                   runSpacing: 8,
                   children: [
-                    for (final path in paths)
+                    for (final path in widget.paths)
                       Chip(
                         label: Text(
                           path.split('/').last,
                           overflow: TextOverflow.ellipsis,
                         ),
-                        onDeleted: () =>
-                            onChanged(paths.where((p) => p != path).toList()),
+                        onDeleted: () => widget.onChanged(
+                          widget.paths.where((p) => p != path).toList(),
+                        ),
                       ),
                   ],
                 ),
@@ -344,6 +414,84 @@ class _SelectedMediaPreview extends StatelessWidget {
                     Icons.close_rounded,
                     color: AppColors.muted,
                     size: 18,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SelectedMediaGridPreview extends StatelessWidget {
+  const _SelectedMediaGridPreview({required this.path, required this.onRemove});
+
+  final String path;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final isImage = _isImagePath(path);
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE1E5EA)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(13),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  isImage
+                      ? _ImagePreview(path: path)
+                      : Container(
+                          color: const Color(0xFFF1F3F6),
+                          alignment: Alignment.center,
+                          child: const Icon(
+                            Icons.play_circle_outline_rounded,
+                            color: AppColors.muted,
+                            size: 38,
+                          ),
+                        ),
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: Material(
+                      color: Colors.white.withValues(alpha: .94),
+                      shape: const CircleBorder(),
+                      child: IconButton(
+                        tooltip: 'Remove media',
+                        onPressed: onRemove,
+                        icon: const Icon(
+                          Icons.delete_outline_rounded,
+                          color: AppColors.danger,
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(6, 7, 6, 4),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    path.split('/').last,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(color: AppColors.text, fontSize: 13),
                   ),
                 ),
               ],

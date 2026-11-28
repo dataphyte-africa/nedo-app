@@ -157,12 +157,12 @@ class IncidentReviewCard extends StatelessWidget {
   const IncidentReviewCard({
     super.key,
     required this.title,
-    required this.onEdit,
+    this.onEdit,
     required this.child,
   });
 
   final String title;
-  final VoidCallback onEdit;
+  final VoidCallback? onEdit;
   final Widget child;
 
   @override
@@ -190,17 +190,18 @@ class IncidentReviewCard extends StatelessWidget {
                   ),
                 ),
               ),
-              TextButton.icon(
-                onPressed: onEdit,
-                style: TextButton.styleFrom(
-                  foregroundColor: AppColors.primary,
-                  padding: EdgeInsets.zero,
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              if (onEdit != null)
+                TextButton.icon(
+                  onPressed: onEdit,
+                  style: TextButton.styleFrom(
+                    foregroundColor: AppColors.primary,
+                    padding: EdgeInsets.zero,
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  icon: Icon(Icons.edit_outlined, size: 18.sp),
+                  label: Text('Edit', style: TextStyle(fontSize: 14.sp)),
                 ),
-                icon: Icon(Icons.edit_outlined, size: 18.sp),
-                label: Text('Edit', style: TextStyle(fontSize: 14.sp)),
-              ),
             ],
           ),
           SizedBox(height: 12.h),
@@ -271,7 +272,7 @@ class IncidentSupportingDocuments extends StatelessWidget {
   Widget build(BuildContext context) {
     return IncidentReviewCard(
       title: 'Supporting document',
-      onEdit: onEdit ?? () {},
+      onEdit: onEdit,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -279,6 +280,8 @@ class IncidentSupportingDocuments extends StatelessWidget {
             paths: media,
             maxMb: 20,
             allowVideo: true,
+            showImagePreviews: true,
+            gridPreviews: true,
             onChanged: onChanged,
           ),
           if (media.isEmpty)

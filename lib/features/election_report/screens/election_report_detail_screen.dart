@@ -138,7 +138,7 @@ class _PartyDistributionCard extends StatelessWidget {
           SizedBox(height: 16.h),
           if (item.partyVotes.isEmpty)
             Text(
-              'No party votes available.',
+              'No part votes available.',
               style: TextStyle(color: AppColors.muted, fontSize: 15.sp),
             )
           else
@@ -163,7 +163,7 @@ class _PartyDistributionCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    'Total Party Votes',
+                    'Total Part Votes',
                     style: TextStyle(color: AppColors.muted, fontSize: 14.sp),
                   ),
                 ),

@@ -96,7 +96,7 @@ final _options = [
   ),
   HomeReportOption(
     title: 'Incident Reports',
-    subtitle: 'Report electoral irregularities.',
+    subtitle: 'Report anything unusual during voting.',
     iconAsset: 'assets/images/home/report_icons/incident_report.png',
     onTap: _noop,
   ),

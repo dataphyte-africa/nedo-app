@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 import '../../app/theme.dart';
+import 'location_permission_sheet.dart';
 
 class StartupPermissionGate extends StatefulWidget {
   const StartupPermissionGate({
@@ -38,8 +39,16 @@ class _StartupPermissionGateState extends State<StartupPermissionGate> {
     if (kIsWeb || _requesting || !mounted) return;
     _requesting = true;
     try {
+      final locationStatus = await Permission.locationWhenInUse.status;
+      if (!locationStatus.isGranted && !locationStatus.isLimited) {
+        await showLocationPermissionSheet(
+          widget.navigatorKey.currentContext ?? context,
+        );
+      }
+
       final missing = <Permission>[];
       for (final permission in _permissions) {
+        if (permission == Permission.locationWhenInUse) continue;
         final status = await permission.status;
         if (!status.isGranted && !status.isLimited) missing.add(permission);
       }

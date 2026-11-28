@@ -113,7 +113,7 @@ class ReportSuccessSheet extends StatelessWidget {
                     borderRadius: BorderRadius.circular(14.r),
                   ),
                 ),
-                child: Text('Okay', style: TextStyle(fontSize: 15.sp)),
+                child: Text('Done', style: TextStyle(fontSize: 15.sp)),
               ),
             ),
           ],

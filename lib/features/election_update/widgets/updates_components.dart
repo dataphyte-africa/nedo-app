@@ -44,6 +44,44 @@ class UpdatesPhaseTabs extends StatelessWidget {
   }
 }
 
+class IncidentStatusTabs extends StatelessWidget {
+  const IncidentStatusTabs({
+    super.key,
+    required this.selectedIndex,
+    required this.onChanged,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onChanged;
+
+  static const labels = ['All reports', 'Offline', 'Submitted'];
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 76.h,
+      padding: EdgeInsets.all(8.r),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F2F4),
+        borderRadius: BorderRadius.circular(24.r),
+        border: Border.all(color: Colors.white, width: 2),
+      ),
+      child: Row(
+        children: [
+          for (var index = 0; index < labels.length; index++)
+            Expanded(
+              child: _UpdatesPhaseTab(
+                label: labels[index],
+                selected: selectedIndex == index,
+                onTap: () => onChanged(index),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 class _UpdatesPhaseTab extends StatelessWidget {
   const _UpdatesPhaseTab({
     required this.label,
@@ -85,10 +123,12 @@ class UpdatesSearchField extends StatelessWidget {
     super.key,
     required this.controller,
     required this.onChanged,
+    this.hintText = 'Search Location',
   });
 
   final TextEditingController controller;
   final ValueChanged<String> onChanged;
+  final String hintText;
 
   @override
   Widget build(BuildContext context) {
@@ -101,7 +141,7 @@ class UpdatesSearchField extends StatelessWidget {
         textInputAction: TextInputAction.search,
         style: TextStyle(color: AppColors.text, fontSize: 16.sp),
         decoration: InputDecoration(
-          hintText: 'Search Location',
+          hintText: hintText,
           hintStyle: TextStyle(color: AppColors.muted, fontSize: 16.sp),
           prefixIcon: Icon(
             Icons.search_rounded,

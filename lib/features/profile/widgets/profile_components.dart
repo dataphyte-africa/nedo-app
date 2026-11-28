@@ -178,7 +178,11 @@ class ProfileDetailsCard extends StatelessWidget {
             height: 48.h,
             child: OutlinedButton.icon(
               onPressed: onUpdate,
-              icon: Icon(Icons.edit_note_rounded, size: 25.sp),
+              icon: Image.asset(
+                'assets/images/profile/update_profile.png',
+                width: 18.r,
+                height: 18.r,
+              ),
               label: Text(
                 'Update Profile',
                 style: TextStyle(fontSize: 17.sp, fontWeight: FontWeight.w500),
@@ -232,7 +236,7 @@ class ProfileDetailRow extends StatelessWidget {
           child: Text(
             detail.value,
             textAlign: TextAlign.right,
-            maxLines: 2,
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: AppColors.text,
@@ -274,15 +278,17 @@ class ProfileActionGroup extends StatelessWidget {
 class ProfileActionItem {
   const ProfileActionItem({
     required this.label,
-    required this.icon,
     required this.onTap,
+    this.icon,
+    this.iconAsset,
     this.status,
     this.iconColor = AppColors.muted,
     this.iconBackground = const Color(0xFFF1F3F6),
-  });
+  }) : assert(icon != null || iconAsset != null);
 
   final String label;
-  final IconData icon;
+  final IconData? icon;
+  final String? iconAsset;
   final VoidCallback onTap;
   final String? status;
   final Color iconColor;
@@ -305,15 +311,26 @@ class ProfileActionRow extends StatelessWidget {
           height: 62.h,
           child: Row(
             children: [
-              Container(
-                width: 38.r,
-                height: 38.r,
-                decoration: BoxDecoration(
-                  color: item.iconBackground,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(item.icon, color: item.iconColor, size: 23.sp),
-              ),
+              item.iconAsset == null
+                  ? Container(
+                      width: 38.r,
+                      height: 38.r,
+                      decoration: BoxDecoration(
+                        color: item.iconBackground,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        item.icon,
+                        color: item.iconColor,
+                        size: 23.sp,
+                      ),
+                    )
+                  : Image.asset(
+                      item.iconAsset!,
+                      width: 32.r,
+                      height: 32.r,
+                      fit: BoxFit.contain,
+                    ),
               SizedBox(width: 14.w),
               Expanded(
                 child: Text(

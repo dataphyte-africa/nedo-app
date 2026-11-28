@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_screenutil/flutter_screenutil.dart';
@@ -12,8 +14,8 @@ import '../../../core/network/error_message.dart';
 import '../../../core/network/queue_decision.dart';
 import '../../../core/services/submission_location_service.dart';
 import '../../../core/storage/hive_service.dart';
-import '../../../core/widgets/app_text_field.dart';
 import '../../../core/widgets/app_toast.dart';
+import '../../../core/widgets/location_permission_sheet.dart';
 import '../../../core/widgets/submission_confirmation_dialog.dart';
 import '../../../core/widgets/submission_error_dialog.dart';
 import '../../auth/providers/auth_provider.dart';
@@ -47,7 +49,10 @@ class IncidentReportScreen extends ConsumerStatefulWidget {
       _IncidentReportScreenState();
 }
 
-class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
+class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen>
+    with WidgetsBindingObserver {
+  // Device speech recognition is session-based, so restart only the native
+  // listening session while keeping the transcript accumulated on this page.
   final formKey = GlobalKey<FormState>();
   final description = TextEditingController();
   final incidentTime = TextEditingController();
@@ -64,6 +69,10 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
   bool _speechAvailable = false;
   String _speechBaseText = '';
   String _speechCommittedText = '';
+  String _speechPartialText = '';
+  bool _speechStopRequested = false;
+  bool _speechRestartScheduled = false;
+  bool _appInBackground = false;
   bool _suppressDraftWrites = false;
   late String reportType;
 
@@ -125,6 +134,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     reportType = normalizeElectionReportFormType(widget.reportType);
     _restore();
     incidentTime.addListener(_onFieldChanged);
@@ -172,6 +182,7 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     incidentTime
       ..removeListener(_onFieldChanged)
       ..dispose();
@@ -180,6 +191,18 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
       ..dispose();
     speechToText.stop();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final isBackground =
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached;
+    _appInBackground = isBackground;
+    if (isBackground && transcribingDescription) {
+      unawaited(_stopSpeechForBackground());
+    }
   }
 
   void _onFieldChanged() {
@@ -291,14 +314,21 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
       onStatus: (status) {
         if (!mounted || status != 'notListening') return;
         if (transcribingDescription) {
-          setState(() {
-            transcribingDescription = false;
-            _saveDraft();
-          });
+          _commitSpeechPartial();
+          if (!_speechStopRequested && !_appInBackground) {
+            unawaited(_restartSpeechRecognition());
+          } else {
+            setState(() {
+              transcribingDescription = false;
+              _saveDraft();
+            });
+          }
         }
       },
       onError: (error) {
         if (!mounted) return;
+        _commitSpeechPartial();
+        _speechStopRequested = true;
         setState(() => transcribingDescription = false);
         AppToast.error(context, 'Speech recognition stopped. Try again.');
       },
@@ -317,25 +347,21 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     if (!mounted) return;
     _speechBaseText = description.text.trim();
     _speechCommittedText = '';
+    _speechPartialText = '';
+    _speechStopRequested = false;
+    _speechRestartScheduled = false;
+    _appInBackground = false;
     setState(() => transcribingDescription = true);
-    await speechToText.listen(
-      onResult: _onSpeechResult,
-      listenOptions: SpeechListenOptions(
-        listenMode: ListenMode.dictation,
-        partialResults: true,
-        listenFor: const Duration(minutes: 1),
-        pauseFor: const Duration(seconds: 5),
-        autoPunctuation: true,
-      ),
-    );
+    await _listenForSpeech();
     if (!mounted || speechToText.isListening) return;
-    setState(() {
-      transcribingDescription = false;
-      _saveDraft();
-    });
+    if (!_speechStopRequested && !_appInBackground) {
+      await _restartSpeechRecognition();
+    }
   }
 
   Future<void> _stopDescriptionTranscription() async {
+    _speechStopRequested = true;
+    _commitSpeechPartial();
     await speechToText.stop();
     if (!mounted) return;
     setState(() {
@@ -344,21 +370,138 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     });
   }
 
+  Future<void> _stopSpeechForBackground() async {
+    _speechStopRequested = true;
+    _commitSpeechPartial();
+    await speechToText.stop();
+    if (!mounted) return;
+    setState(() {
+      transcribingDescription = false;
+      _saveDraft();
+    });
+  }
+
+  Future<void> _listenForSpeech() async {
+    if (!mounted ||
+        !transcribingDescription ||
+        _speechStopRequested ||
+        _appInBackground) {
+      return;
+    }
+    try {
+      await speechToText.listen(
+        onResult: _onSpeechResult,
+        listenOptions: SpeechListenOptions(
+          listenMode: ListenMode.dictation,
+          partialResults: true,
+          listenFor: Duration(minutes: 5),
+          pauseFor: Duration(seconds: 10),
+          autoPunctuation: true,
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      _speechStopRequested = true;
+      setState(() => transcribingDescription = false);
+      AppToast.error(context, 'Speech recognition stopped. Try again.');
+    }
+  }
+
+  Future<void> _restartSpeechRecognition() async {
+    if (_speechRestartScheduled ||
+        !mounted ||
+        !transcribingDescription ||
+        _speechStopRequested ||
+        _appInBackground) {
+      return;
+    }
+    _speechRestartScheduled = true;
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    if (!mounted ||
+        !transcribingDescription ||
+        _speechStopRequested ||
+        _appInBackground) {
+      _speechRestartScheduled = false;
+      return;
+    }
+    _speechPartialText = '';
+    try {
+      await _listenForSpeech();
+    } finally {
+      _speechRestartScheduled = false;
+    }
+  }
+
   void _onSpeechResult(SpeechRecognitionResult result) {
     final words = result.recognizedWords.trim();
     if (words.isEmpty) return;
     if (result.finalResult) {
-      _speechCommittedText = _joinSpeechText(_speechCommittedText, words);
+      _speechCommittedText = _appendSpeechText(_speechCommittedText, words);
+      _speechPartialText = '';
+    } else {
+      _speechPartialText = _partialSpeechText(words);
     }
-    final current = result.finalResult ? '' : words;
+    _updateSpeechDescription();
+  }
+
+  void _commitSpeechPartial() {
+    if (_speechPartialText.isEmpty) return;
+    _speechCommittedText = _appendSpeechText(
+      _speechCommittedText,
+      _speechPartialText,
+    );
+    _speechPartialText = '';
+    _updateSpeechDescription();
+  }
+
+  void _updateSpeechDescription() {
     final transcript = _joinSpeechText(
       _speechBaseText,
-      _joinSpeechText(_speechCommittedText, current),
+      _joinSpeechText(_speechCommittedText, _speechPartialText),
     );
     description.value = TextEditingValue(
       text: transcript,
       selection: TextSelection.collapsed(offset: transcript.length),
     );
+  }
+
+  String _partialSpeechText(String words) {
+    final committed = _speechCommittedText.trim();
+    if (committed.isEmpty) return words;
+    if (words.toLowerCase() == committed.toLowerCase()) return '';
+    final committedPrefix = RegExp(
+      '^${RegExp.escape(committed)}(?:\\s+|\u0024)',
+      caseSensitive: false,
+    );
+    return words.replaceFirst(committedPrefix, '').trim();
+  }
+
+  String _appendSpeechText(String first, String second) {
+    final left = first.trim();
+    final right = second.trim();
+    if (left.isEmpty) return right;
+    if (right.isEmpty) return left;
+
+    final leftWords = left.split(RegExp(r'\s+'));
+    final rightWords = right.split(RegExp(r'\s+'));
+    final maxOverlap = leftWords.length < rightWords.length
+        ? leftWords.length
+        : rightWords.length;
+    for (var overlap = maxOverlap; overlap > 0; overlap--) {
+      final leftSuffix = leftWords.sublist(leftWords.length - overlap);
+      final rightPrefix = rightWords.sublist(0, overlap);
+      if (List.generate(
+            overlap,
+            (index) => leftSuffix[index].toLowerCase(),
+          ).join(' ') ==
+          List.generate(
+            overlap,
+            (index) => rightPrefix[index].toLowerCase(),
+          ).join(' ')) {
+        return _joinSpeechText(left, rightWords.skip(overlap).join(' '));
+      }
+    }
+    return _joinSpeechText(left, right);
   }
 
   String _joinSpeechText(String first, String second) {
@@ -450,7 +593,11 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     } catch (error) {
       if (mounted) {
         setState(() => loading = false);
-        await showSubmissionErrorDialog(context, errorMessage(error));
+        if (isLocationPermissionError(error)) {
+          await showLocationPermissionSheet(context);
+        } else {
+          await showSubmissionErrorDialog(context, errorMessage(error));
+        }
       }
       return;
     }
@@ -518,15 +665,13 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
     try {
       final repository = ref.read(submissionRepositoryProvider);
       if (_isElectionUpdate) {
-        await repository.submitElectionUpdate(
-          submission.payload,
-          submission.mediaPaths,
-        );
+        await repository
+            .submitElectionUpdate(submission.payload, submission.mediaPaths)
+            .timeout(submissionSendTimeout);
       } else {
-        await repository.submitIncident(
-          submission.payload,
-          submission.mediaPaths,
-        );
+        await repository
+            .submitIncident(submission.payload, submission.mediaPaths)
+            .timeout(submissionSendTimeout);
       }
       ref.invalidate(
         incidentSubmissionsProvider(
@@ -553,6 +698,9 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
             '$_reportTitle queued. You can create another one, and it will upload when you are online.',
           );
           await _resetForm();
+          if (mounted) {
+            context.go(_isElectionUpdate ? '/updates' : '/incident');
+          }
         }
       } else if (mounted) {
         setState(() => loading = false);
@@ -584,7 +732,11 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
 
   void _previousStep() {
     if (currentStep == 0) {
-      context.pop();
+      if (context.canPop()) {
+        context.pop();
+      } else {
+        context.go('/home');
+      }
       return;
     }
     setState(() => currentStep -= 1);
@@ -818,30 +970,106 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
           ),
         ),
         SizedBox(height: 22.h),
-        AppTextField(
-          label: 'Incident description',
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: RichText(
+                text: TextSpan(
+                  text: 'Description',
+                  style: TextStyle(
+                    color: AppColors.text,
+                    fontSize: 14.sp,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  children: [
+                    if (!_isElectionUpdate)
+                      const TextSpan(
+                        text: ' *',
+                        style: TextStyle(color: Colors.red),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            OutlinedButton.icon(
+              onPressed: transcribingDescription
+                  ? _stopDescriptionTranscription
+                  : _startDescriptionTranscription,
+              icon: Icon(
+                transcribingDescription
+                    ? Icons.stop_rounded
+                    : Icons.mic_none_rounded,
+                size: 15.sp,
+              ),
+              label: Text(
+                transcribingDescription ? 'Stop voice' : 'Use voice',
+                style: TextStyle(fontSize: 12.sp, fontWeight: FontWeight.w600),
+              ),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: transcribingDescription
+                    ? AppColors.danger
+                    : AppColors.primary,
+                backgroundColor: transcribingDescription
+                    ? AppColors.danger.withValues(alpha: .06)
+                    : AppColors.primary.withValues(alpha: .06),
+                padding: EdgeInsets.symmetric(horizontal: 10.w, vertical: 6.h),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                side: BorderSide(
+                  color: transcribingDescription
+                      ? AppColors.danger.withValues(alpha: .35)
+                      : AppColors.primary.withValues(alpha: .3),
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(999.r),
+                ),
+              ),
+            ),
+          ],
+        ),
+        SizedBox(height: 6.h),
+        TextFormField(
           controller: description,
-          required: !_isElectionUpdate,
-          labelAbove: true,
           maxLines: 7,
-          hintText: 'Describe what happened, where, and who was involved.',
-          suffixIcon: IconButton(
-            tooltip: transcribingDescription
-                ? 'Stop transcription'
-                : 'Transcribe speech',
-            onPressed: transcribingDescription
-                ? _stopDescriptionTranscription
-                : _startDescriptionTranscription,
-            icon: Icon(
-              transcribingDescription
-                  ? Icons.stop_circle_outlined
-                  : Icons.mic_none_rounded,
-              color: transcribingDescription
-                  ? AppColors.danger
-                  : AppColors.primary,
+          validator: _descriptionError,
+          style: TextStyle(color: AppColors.text, fontSize: 14.sp),
+          decoration: InputDecoration(
+            hintText: 'Add context about the event here',
+            hintStyle: TextStyle(
+              color: const Color(0xFF98A2B3),
+              fontSize: 14.sp,
+            ),
+            filled: true,
+            fillColor: Colors.white,
+            contentPadding: EdgeInsets.symmetric(
+              horizontal: 12.w,
+              vertical: 12.h,
+            ),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12.r),
+              borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12.r),
+              borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12.r),
+              borderSide: const BorderSide(
+                color: AppColors.primary,
+                width: 1.4,
+              ),
+            ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12.r),
+              borderSide: const BorderSide(color: AppColors.danger),
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12.r),
+              borderSide: const BorderSide(color: AppColors.danger, width: 1.4),
             ),
           ),
-          validator: _descriptionError,
         ),
         if (transcribingDescription)
           Padding(
@@ -920,7 +1148,6 @@ class _IncidentReportScreenState extends ConsumerState<IncidentReportScreen> {
               ..addAll(value);
             _saveDraft();
           }),
-          onEdit: () => setState(() => currentStep = 1),
         ),
       ],
     );

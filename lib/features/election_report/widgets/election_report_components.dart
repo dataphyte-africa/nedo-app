@@ -288,21 +288,25 @@ class ElectionResultReviewRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
+          SizedBox(
+            width: 108.w,
             child: Text(
               label,
               style: TextStyle(color: AppColors.muted, fontSize: 14.sp),
             ),
           ),
           SizedBox(width: 12.w),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.right,
-              style: TextStyle(
-                color: AppColors.text,
-                fontSize: 14.sp,
-                fontWeight: FontWeight.w600,
+          Expanded(
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Text(
+                value,
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  color: AppColors.text,
+                  fontSize: 14.sp,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ),

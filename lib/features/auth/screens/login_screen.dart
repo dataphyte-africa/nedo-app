@@ -9,7 +9,6 @@ import '../../../core/widgets/app_button.dart';
 import '../../../core/widgets/app_text_field.dart';
 import '../../../core/widgets/app_toast.dart';
 import '../widgets/auth_header.dart';
-import '../widgets/auth_legal_notice.dart';
 import '../widgets/auth_page_layout.dart';
 import '../widgets/auth_support_prompt.dart';
 import '../providers/auth_provider.dart';
@@ -141,7 +140,6 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 ),
               ),
               SizedBox(height: 26.h),
-              const AuthLegalNotice(),
               const Spacer(),
               const AuthSupportPrompt(),
             ],

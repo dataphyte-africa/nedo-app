@@ -43,9 +43,13 @@ class _StateCoordinationScreenState
       search: query,
       perPage: 20,
     );
+    final summaryAsync = ref.watch(
+      coordinatorSummaryProvider(observerQuery.stateId),
+    );
     final observersAsync = ref.watch(
       coordinatorObserversProvider(observerQuery),
     );
+    final summary = summaryAsync.valueOrNull;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
@@ -55,92 +59,101 @@ class _StateCoordinationScreenState
             Padding(
               padding: EdgeInsets.fromLTRB(24.w, 18.h, 24.w, 0),
               child: ProfilePageHeader(
-                title: 'State Coordination',
+                title: 'Observers in $stateName',
                 onBack: () => Navigator.of(context).pop(),
               ),
             ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(24.w, 22.h, 24.w, 0),
+              child: _CoordinationSummaryCard(
+                stateName: summary?.stateName.trim().isNotEmpty == true
+                    ? summary!.stateName
+                    : stateName,
+                observerCount:
+                    summary?.observers ?? observersAsync.valueOrNull?.total,
+                submissionCount: summary?.submissions,
+                registrationAreaCount: summary?.registrationAreasCovered,
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(24.w, 28.h, 24.w, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'State observers',
+                      style: TextStyle(
+                        color: AppColors.text,
+                        fontSize: 20.sp,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () =>
+                        context.push('/profile/state-coordination/observers'),
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text(
+                      'See all',
+                      style: TextStyle(
+                        color: AppColors.primary,
+                        fontSize: 16.sp,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(24.w, 14.h, 24.w, 0),
+              child: _ObserverSearchField(
+                controller: searchController,
+                onChanged: (value) => setState(() => query = value),
+              ),
+            ),
+            SizedBox(height: 16.h),
             Expanded(
               child: ListView(
-                padding: EdgeInsets.fromLTRB(24.w, 22.h, 24.w, 28.h),
-                children: [
-                  _CoordinationSummaryCard(
-                    stateName: stateName,
-                    observerCount: observersAsync.valueOrNull?.total ?? 21,
-                  ),
-                  SizedBox(height: 28.h),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'State observers',
-                          style: TextStyle(
-                            color: AppColors.text,
-                            fontSize: 20.sp,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
+                padding: EdgeInsets.fromLTRB(24.w, 0, 24.w, 28.h),
+                children: observersAsync.when(
+                  loading: () => [
+                    const Center(child: CircularProgressIndicator()),
+                  ],
+                  error: (error, _) => [
+                    CoordinatorObserversError(
+                      message: errorMessage(error),
+                      onRetry: () => ref.invalidate(
+                        coordinatorObserversProvider(observerQuery),
                       ),
-                      TextButton(
-                        onPressed: () => context.push(
-                          '/profile/state-coordination/observers',
-                        ),
-                        style: TextButton.styleFrom(
-                          padding: EdgeInsets.zero,
-                          minimumSize: Size.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        child: Text(
-                          'See all',
-                          style: TextStyle(
-                            color: AppColors.primary,
-                            fontSize: 16.sp,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  SizedBox(height: 14.h),
-                  _ObserverSearchField(
-                    controller: searchController,
-                    onChanged: (value) => setState(() => query = value),
-                  ),
-                  SizedBox(height: 16.h),
-                  ...observersAsync.when(
-                    loading: () => [
-                      const Center(child: CircularProgressIndicator()),
-                    ],
-                    error: (error, _) => [
-                      CoordinatorObserversError(
-                        message: errorMessage(error),
-                        onRetry: () => ref.invalidate(
-                          coordinatorObserversProvider(observerQuery),
-                        ),
-                      ),
-                    ],
-                    data: (page) {
-                      if (page.items.isEmpty) {
-                        return [const _NoObserversFound()];
-                      }
-                      return [
-                        ...page.items
-                            .take(6)
-                            .map(
-                              (observer) => Padding(
-                                padding: EdgeInsets.only(bottom: 12.h),
-                                child: CoordinatorObserverCard(
-                                  observer: observer,
-                                  onTap: () => context.push(
-                                    '/profile/state-coordination/observers/${observer.id}',
-                                    extra: observer,
-                                  ),
+                    ),
+                  ],
+                  data: (page) {
+                    if (page.items.isEmpty) {
+                      return [const _NoObserversFound()];
+                    }
+                    return [
+                      ...page.items
+                          .take(6)
+                          .map(
+                            (observer) => Padding(
+                              padding: EdgeInsets.only(bottom: 12.h),
+                              child: CoordinatorObserverCard(
+                                observer: observer,
+                                onTap: () => context.push(
+                                  '/profile/state-coordination/observers/${observer.id}',
+                                  extra: observer,
                                 ),
                               ),
                             ),
-                      ];
-                    },
-                  ),
-                ],
+                          ),
+                    ];
+                  },
+                ),
               ),
             ),
           ],
@@ -154,10 +167,14 @@ class _CoordinationSummaryCard extends StatelessWidget {
   const _CoordinationSummaryCard({
     required this.stateName,
     required this.observerCount,
+    required this.submissionCount,
+    required this.registrationAreaCount,
   });
 
   final String stateName;
-  final int observerCount;
+  final int? observerCount;
+  final int? submissionCount;
+  final int? registrationAreaCount;
 
   @override
   Widget build(BuildContext context) {
@@ -211,7 +228,11 @@ class _CoordinationSummaryCard extends StatelessWidget {
               ],
             ),
           ),
-          _CoordinationStats(observerCount: observerCount),
+          _CoordinationStats(
+            observerCount: observerCount,
+            submissionCount: submissionCount,
+            registrationAreaCount: registrationAreaCount,
+          ),
         ],
       ),
     );
@@ -219,16 +240,22 @@ class _CoordinationSummaryCard extends StatelessWidget {
 }
 
 class _CoordinationStats extends StatelessWidget {
-  const _CoordinationStats({required this.observerCount});
+  const _CoordinationStats({
+    required this.observerCount,
+    required this.submissionCount,
+    required this.registrationAreaCount,
+  });
 
-  final int observerCount;
+  final int? observerCount;
+  final int? submissionCount;
+  final int? registrationAreaCount;
 
   @override
   Widget build(BuildContext context) {
     final stats = [
-      ('$observerCount', 'Observers'),
-      ('128', 'Submissions'),
-      ('32', 'RA'),
+      (observerCount?.toString() ?? '—', 'Observers'),
+      (submissionCount?.toString() ?? '—', 'Submissions'),
+      (registrationAreaCount?.toString() ?? '—', 'RA'),
     ];
 
     return SizedBox(

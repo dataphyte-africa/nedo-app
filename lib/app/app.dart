@@ -47,6 +47,7 @@ class ElectionContributorApp extends ConsumerWidget {
       builder: (context, child) {
         return MaterialApp.router(
           title: 'NEDO',
+          locale: const Locale('en', 'GB'),
           debugShowCheckedModeBanner: false,
           theme: buildAppTheme(),
           routerConfig: router,

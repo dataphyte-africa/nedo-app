@@ -271,7 +271,6 @@ class AppShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isFullScreenFlow =
-        location.endsWith('/new') ||
         location == '/profile/edit' ||
         location == '/profile/password' ||
         location == '/profile/state-coordination' ||

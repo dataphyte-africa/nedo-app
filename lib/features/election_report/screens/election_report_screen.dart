@@ -13,6 +13,7 @@ import '../../../core/storage/hive_service.dart';
 import '../../../core/widgets/app_card.dart';
 import '../../../core/widgets/app_text_field.dart';
 import '../../../core/widgets/app_toast.dart';
+import '../../../core/widgets/location_permission_sheet.dart';
 import '../../../core/widgets/submission_confirmation_dialog.dart';
 import '../../../core/widgets/submission_error_dialog.dart';
 import '../../auth/models/app_user.dart';
@@ -160,7 +161,11 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
 
   void _previousStep() {
     if (currentStep == 0) {
-      context.pop();
+      if (context.canPop()) {
+        context.pop();
+      } else {
+        context.go('/home');
+      }
       return;
     }
     setState(() {
@@ -557,7 +562,11 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
     } catch (error) {
       if (mounted) {
         setState(() => loading = false);
-        await showSubmissionErrorDialog(context, errorMessage(error));
+        if (isLocationPermissionError(error)) {
+          await showLocationPermissionSheet(context);
+        } else {
+          await showSubmissionErrorDialog(context, errorMessage(error));
+        }
       }
       return;
     }
@@ -628,7 +637,8 @@ class _ElectionReportScreenState extends ConsumerState<ElectionReportScreen> {
     try {
       await ref
           .read(submissionRepositoryProvider)
-          .submitElectionResult(submission.payload, submission.mediaPaths);
+          .submitElectionResult(submission.payload, submission.mediaPaths)
+          .timeout(submissionSendTimeout);
       await HiveService.drafts.delete(_draftKey);
       ref.invalidate(resultSubmissionsProvider);
       ref.invalidate(dashboardProvider);
